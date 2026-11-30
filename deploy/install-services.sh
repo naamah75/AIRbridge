@@ -17,6 +17,9 @@ device_ip=192.168.77.10
 systemctl is-active --quiet airbridge-dhcp.service
 install -d -m 0755 /usr/local/lib/airbridge
 install -m 0644 "$source_dir/airbridge/discovery.py" "$source_dir/airbridge/status_web.py" /usr/local/lib/airbridge/
+if ! getent passwd airbridge-status >/dev/null; then
+    useradd --system --user-group --no-create-home --shell /usr/sbin/nologin airbridge-status
+fi
 
 cat > /etc/systemd/system/airbridge-discovery.service <<EOF
 [Unit]
@@ -44,7 +47,7 @@ After=NetworkManager.service
 
 [Service]
 ExecStart=/usr/bin/python3 /usr/local/lib/airbridge/status_web.py --lan-ip $home_ip --wifi-ip $wifi_ip --device-ip $device_ip
-DynamicUser=yes
+User=airbridge-status
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

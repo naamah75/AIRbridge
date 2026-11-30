@@ -60,7 +60,7 @@ Local discovery and opening the device in the official app were verified on firm
 ## Release notes
 
 - Initial release with local discovery, TCP forwarding and the Raspberry Pi status page.
-- Telescope Network egress is optional. The account rebind has yet to be verified end to end. Complete it in the official app.
+- Telescope Network egress is optional. The forwarding service and DHCP configuration were activated on the test Raspberry Pi. The account rebind has yet to be verified end to end. Complete it in the official app.
 
 ## License
 
