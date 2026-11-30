@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+if [[ $# != 1 || ! $1 =~ ^([[:xdigit:]]{2}:){5}[[:xdigit:]]{2}$ ]]; then
+    printf 'Uso: sudo bash raspberry-pi.sh MAC_ASIAIR\n' >&2
+    exit 2
+fi
+
+export LC_ALL=C
+asiair_mac=$1
+hotspot_profile=airbridge-hotspot
+ports=(4400 4700 4800 4801 4900)
+home_address=$(ip -o -4 address show dev eth0 scope global | awk 'NR == 1 { print $4 }')
+home_ip=${home_address%/*}
+
+if [[ -z $home_ip ]]; then
+    printf 'eth0 deve avere un indirizzo IPv4 prima del provisioning.\n' >&2
+    exit 1
+fi
+if [[ $(nmcli -g WIFI-PROPERTIES.AP device show wlan0) != yes ]]; then
+    printf 'wlan0 non indica supporto per la modalità AP.\n' >&2
+    exit 1
+fi
+if [[ -n $(ip -4 route show match 192.168.77.0/24 | grep -vE '^(default |192\.168\.77\.0/24 dev wlan0 )') ]]; then
+    printf 'La sottorete 192.168.77.0/24 è già raggiungibile.\n' >&2
+    exit 1
+fi
+
+if ! nmcli -g connection.uuid connection show "$hotspot_profile" >/dev/null 2>&1; then
+    # Imager may already contain the chosen SSID and password as a client profile.
+    wifi_psk=$(nmcli --escape no --show-secrets -g 802-11-wireless-security.psk connection show netplan-wlan0-AIRbridge 2>/dev/null || true)
+    if [[ ${#wifi_psk} -lt 8 ]]; then
+        wifi_psk=$(openssl rand -hex 12)
+        printf 'HOTSPOT_PASSWORD_GENERATED\n'
+    else
+        printf 'HOTSPOT_PASSWORD_IMAGER\n'
+    fi
+    # Escape the key for NetworkManager's root-only keyfile.
+    wifi_psk=$(printf '%s' "$wifi_psk" | sed -e 's/\\/\\\\/g' -e 's/ /\\s/g')
+    profile_file=$(mktemp /etc/NetworkManager/system-connections/.airbridge.XXXXXXXX)
+    trap 'rm -f -- "$profile_file"' EXIT
+    printf '%s\n' \
+        '[connection]' 'id=airbridge-hotspot' 'type=wifi' 'interface-name=wlan0' \
+        "uuid=$(cat /proc/sys/kernel/random/uuid)" 'autoconnect-priority=100' \
+        '[wifi]' 'ssid=AIRbridge' 'mode=ap' 'band=bg' 'channel=6' \
+        '[wifi-security]' 'key-mgmt=wpa-psk' 'proto=rsn;' "psk=$wifi_psk" \
+        '[ipv4]' 'method=manual' 'address1=192.168.77.1/24' 'never-default=true' \
+        '[ipv6]' 'method=disabled' > "$profile_file"
+    unset wifi_psk
+    mv -- "$profile_file" /etc/NetworkManager/system-connections/airbridge-hotspot.nmconnection
+    trap - EXIT
+    nmcli connection load /etc/NetworkManager/system-connections/airbridge-hotspot.nmconnection
+fi
+
+if [[ $(nmcli -g GENERAL.CONNECTION device show wlan0) != "$hotspot_profile" ]]; then
+    nmcli connection up "$hotspot_profile" ifname wlan0
+fi
+for attempt in {1..10}; do
+    if ip -4 -brief address show dev wlan0 | grep -F '192.168.77.1/24'; then
+        break
+    fi
+    if [[ $attempt == 10 ]]; then
+        printf 'wlan0 non ha ricevuto l’indirizzo statico dell’hotspot.\n' >&2
+        exit 1
+    fi
+    sleep 1
+done
+
+install -d -m 0755 /etc/airbridge
+install -d -m 0755 /etc/airbridge/dhcp.d
+install -d -o nobody -g nogroup -m 0750 /var/lib/airbridge
+cat > /etc/airbridge/dnsmasq.conf <<EOF
+port=0
+interface=wlan0
+bind-dynamic
+user=nobody
+group=nogroup
+dhcp-authoritative
+dhcp-range=192.168.77.20,192.168.77.60,255.255.255.0,12h
+dhcp-host=$asiair_mac,set:asiair,192.168.77.10
+dhcp-option=option:router
+dhcp-option=option:dns-server
+dhcp-leasefile=/var/lib/airbridge/dnsmasq.leases
+conf-dir=/etc/airbridge/dhcp.d,*.conf
+EOF
+/usr/sbin/dnsmasq --test --conf-file=/etc/airbridge/dnsmasq.conf
+
+cat > /etc/systemd/system/airbridge-dhcp.service <<'EOF'
+[Unit]
+Description=AIRbridge DHCP on the dedicated Wi-Fi interface
+After=NetworkManager.service
+
+[Service]
+ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=/etc/airbridge/dnsmasq.conf
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > /etc/systemd/system/airbridge-tcp@.socket <<EOF
+[Unit]
+Description=AIRbridge Ethernet listener on TCP %i
+
+[Socket]
+ListenStream=$home_ip:%i
+BindToDevice=eth0
+FreeBind=yes
+
+[Install]
+WantedBy=sockets.target
+EOF
+
+cat > /etc/systemd/system/airbridge-tcp@.service <<'EOF'
+[Unit]
+Description=AIRbridge TCP %i relay to ASIAIR
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd 192.168.77.10:%i
+DynamicUser=yes
+NoNewPrivileges=yes
+EOF
+
+chmod 0644 /etc/systemd/system/airbridge-dhcp.service \
+    /etc/systemd/system/airbridge-tcp@.socket /etc/systemd/system/airbridge-tcp@.service
+
+sockets=()
+for port in "${ports[@]}"; do
+    sockets+=("airbridge-tcp@$port.socket")
+done
+systemd-analyze verify airbridge-dhcp.service "${sockets[@]}"
+systemctl daemon-reload
+systemctl enable --now airbridge-dhcp.service "${sockets[@]}"
+systemctl restart airbridge-dhcp.service
+systemctl is-active airbridge-dhcp.service "${sockets[@]}"
