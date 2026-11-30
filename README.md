@@ -45,7 +45,7 @@ sudo apt install nftables
 sudo bash deploy/install-services.sh --internet
 ~~~
 
-This mode gives the ASIAIR DHCP lease a gateway and DNS resolver. It limits forwarded traffic from the hotspot to the ASIAIR's reserved address and blocks new forwarded connections toward the hotspot. Reconnect the ASIAIR to AIRbridge so it obtains the updated lease. Run the account binding or rebind in the official ZWO app. [ZWO Telescope Network guide](https://us.zwoastro.com/blogs/usage-tutorials/asiair-new-features-and-user-guide)
+This mode gives the ASIAIR DHCP lease a gateway and DNS resolver. It limits forwarded traffic from the hotspot to the ASIAIR's reserved address and blocks new forwarded connections toward the hotspot. Disconnect and reconnect the ASIAIR to AIRbridge so it requests a fresh DHCP lease. A lease issued before this mode was enabled still has the previous network settings. Run the account binding or rebind in the official ZWO app. [ZWO Telescope Network guide](https://us.zwoastro.com/blogs/usage-tutorials/asiair-new-features-and-user-guide)
 
 To return to local mode, disable and stop airbridge-internet.service, remove /etc/airbridge/dhcp.d/internet.conf, restart airbridge-dhcp.service and reconnect the ASIAIR.
 
@@ -60,7 +60,7 @@ Local discovery and opening the device in the official app were verified on firm
 ## Release notes
 
 - Initial release with local discovery, TCP forwarding and the Raspberry Pi status page.
-- Telescope Network egress is optional. The forwarding service and DHCP configuration were activated on the test Raspberry Pi. The account rebind has yet to be verified end to end. Complete it in the official app.
+- Telescope Network egress is optional. A DHCP capture confirmed gateway and DNS after reconnecting, and the test Raspberry Pi forwarded Internet traffic in both directions. The account rebind has yet to be verified end to end. Complete it in the official app.
 
 ## License
 
