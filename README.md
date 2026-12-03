@@ -2,7 +2,7 @@
 
 AIRbridge is a Raspberry Pi appliance for using the ZWO ASIAIR app from a home Wi-Fi network. The Raspberry Pi connects to the home LAN over Ethernet and creates a dedicated Wi-Fi access point. ASIAIR joins that access point in Station Mode. The Pi relays local discovery and the TCP services used by the official app.
 
-The Raspberry Pi serves a small status page. An astrophotography dashboard can run separately, for example in Docker on another machine. The bridge carries the official app's authentication traffic unchanged.
+The Raspberry Pi serves a status page with service LEDs, clients currently associated with its hotspot, and their IPv4 address and Wi-Fi signal in dBm when available. It looks up manufacturers in a local IEEE database. An administrator can set names for known devices in `/etc/airbridge/client-labels.json` using a JSON object mapping MAC addresses to names. An astrophotography dashboard can run separately, for example in Docker on another machine. The bridge carries the official app's authentication traffic unchanged.
 
 ## Requirements
 
@@ -33,6 +33,17 @@ sudo nmcli --show-secrets -g 802-11-wireless-security.psk connection show airbri
 
 The local bridge uses UDP 4720 for discovery and TCP 4400, 4700, 4800, 4801 and 4900 for the app.
 
+## Updating the status page
+
+On an existing AIRbridge installation, run these commands from the cloned repository to update the status page independently of the hotspot and relays.
+
+~~~sh
+git pull --ff-only
+sudo apt install iw ieee-data
+sudo install -m 0644 airbridge/status_web.py /usr/local/lib/airbridge/status_web.py
+sudo systemctl restart airbridge-status.service
+~~~
+
 ## Optional Internet access for Telescope Network
 
 Local mode is the default on a fresh install. You can opt in to Internet access during setup or enable it later on your dedicated Raspberry Pi.
@@ -56,6 +67,7 @@ Local discovery and opening the device in the official app were verified on firm
 ## Release notes
 
 - Local discovery, TCP forwarding, the Raspberry Pi status page and a guided installer.
+- The status page shows service LEDs, associated Wi-Fi clients, local manufacturer lookup and signal bars when the driver reports signal strength.
 - Telescope Network rebind worked in the official ZWO app on the tested setup after the ASIAIR received updated DHCP settings.
 
 ## License

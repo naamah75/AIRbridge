@@ -70,6 +70,8 @@ fi
 
 packages=()
 if [[ ! -x /usr/sbin/dnsmasq ]]; then packages+=(dnsmasq-base); fi
+if [[ ! -x /usr/sbin/iw ]]; then packages+=(iw); fi
+if [[ ! -r /usr/share/ieee-data/oui.csv ]]; then packages+=(ieee-data); fi
 if ! command -v openssl >/dev/null; then packages+=(openssl); fi
 if [[ $internet == yes && ! -x /usr/sbin/nft ]]; then packages+=(nftables); fi
 if ((${#packages[@]})); then
