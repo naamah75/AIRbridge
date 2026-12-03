@@ -3,7 +3,7 @@ from io import BytesIO
 from unittest.mock import patch
 
 from airbridge.status_web import (
-    WifiClient, aircockpit_url, configured_aircockpit_url, discover_aircockpit,
+    ClientWebRelay, WifiClient, aircockpit_url, configured_aircockpit_url, discover_aircockpit, read_client_web_relays,
     render_page, vendor_for_mac, wifi_clients,
 )
 from airbridge.update_source import latest_revision
@@ -152,11 +152,25 @@ class StatusPageTests(unittest.TestCase):
 
     def test_explicit_relay_renders_lan_link_and_configured_name(self):
         mac = "02:11:22:33:44:55"
+        neighbors = (
+            '[{"dst":"192.168.77.41","lladdr":"02:11:22:33:44:55","state":["REACHABLE"]},'
+            '{"dst":"192.168.77.10","lladdr":"02:11:22:33:44:55","state":["REACHABLE"]}]'
+        )
         clients = wifi_clients(
-            f"Station {mac}", None, "192.168.77.10",
-            labels={mac: "TP-Link RE330"}, web_ports={mac: 8081},
+            f"Station {mac}", neighbors, "192.168.77.10",
+            labels={mac: "TP-Link RE330"}, web_relays={mac: ClientWebRelay(8081, "192.168.77.41")},
         )
         page = render_page([], "", clients, lan_ip="10.0.0.198").decode()
         self.assertIn("<strong>TP-Link RE330</strong>", page)
+        self.assertIn('<span class="address">192.168.77.41</span>', page)
+        self.assertNotIn('<span class="address">192.168.77.10</span>', page)
         self.assertIn('href="http://10.0.0.198:8081/">Apri gestione</a>', page)
         self.assertNotIn("…44:55", page)
+
+    def test_reads_new_and_earlier_relay_configuration(self):
+        state = '{"02:11:22:33:44:55":{"port":8081,"address":"192.168.77.41"},"02:11:22:33:44:56":8082}'
+        with patch("pathlib.Path.read_text", return_value=state):
+            self.assertEqual(read_client_web_relays(), {
+                "02:11:22:33:44:55": ClientWebRelay(8081, "192.168.77.41"),
+                "02:11:22:33:44:56": ClientWebRelay(8082),
+            })

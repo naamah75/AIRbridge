@@ -39,18 +39,19 @@ config=/etc/airbridge/client-web-relays.json
 stage=$(mktemp -d)
 trap 'rm -f -- "$stage/$unit.socket" "$stage/$unit.service" "$stage/client-web-relays.json"; rmdir -- "$stage"' EXIT
 
-python3 - "$config" "$stage/client-web-relays.json" "$mac" "$lan_port" <<'PY'
+python3 - "$config" "$stage/client-web-relays.json" "$mac" "$lan_port" "$device_ip" <<'PY'
 import json
 from pathlib import Path
 from sys import argv
 
-config, output, mac, port = Path(argv[1]), Path(argv[2]), argv[3], int(argv[4])
+config, output, mac, port, address = Path(argv[1]), Path(argv[2]), argv[3], int(argv[4]), argv[5]
 ports = json.loads(config.read_text()) if config.exists() else {}
 if not isinstance(ports, dict):
     raise SystemExit("Invalid relay configuration.")
-if (mac in ports and ports[mac] != port) or any(client != mac and value == port for client, value in ports.items()):
+registered_ports = {client: value.get("port") if isinstance(value, dict) else value for client, value in ports.items()}
+if (mac in registered_ports and registered_ports[mac] != port) or any(client != mac and value == port for client, value in registered_ports.items()):
     raise SystemExit("This client or LAN port already has a different relay.")
-ports[mac] = port
+ports[mac] = {"port": port, "address": address}
 output.write_text(json.dumps(ports, indent=2) + "\n")
 PY
 

@@ -34,6 +34,11 @@ class WifiClient(NamedTuple):
     web_port: int | None = None
 
 
+class ClientWebRelay(NamedTuple):
+    port: int
+    address: str | None = None
+
+
 def station_number(fields: dict[str, str], key: str) -> int | None:
     value = re.match(r"-?\d+\b", fields.get(key, ""))
     return int(value[0]) if value else None
@@ -91,14 +96,26 @@ def read_client_labels() -> dict[str, str]:
     return {mac.lower(): label.strip() for mac, label in labels.items() if isinstance(label, str) and label.strip()}
 
 
-def read_client_web_ports() -> dict[str, int]:
+def read_client_web_relays() -> dict[str, ClientWebRelay]:
     try:
-        ports = json.loads(Path("/etc/airbridge/client-web-relays.json").read_text(encoding="utf-8"))
+        raw_relays = json.loads(Path("/etc/airbridge/client-web-relays.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    if not isinstance(ports, dict):
+    if not isinstance(raw_relays, dict):
         return {}
-    return {mac.lower(): port for mac, port in ports.items() if type(port) is int and 1 <= port <= 65535}
+    relays = {}
+    for mac, value in raw_relays.items():
+        port = value.get("port") if isinstance(value, dict) else value
+        address = value.get("address") if isinstance(value, dict) else None
+        if type(port) is not int or not 1 <= port <= 65535:
+            continue
+        if address is not None:
+            try:
+                address = str(ipaddress.IPv4Address(str(address)))
+            except ValueError:
+                continue
+        relays[mac.lower()] = ClientWebRelay(port, address)
+    return relays
 
 
 def vendor_for_mac(mac: str, vendors: dict[str, str]) -> str | None:
@@ -165,7 +182,7 @@ def aircockpit_url(lan_ip: str) -> str | None:
 def wifi_clients(
     stations: str | None, neighbors: str | None, device_ip: str, *,
     vendors: dict[str, str] | None = None, labels: dict[str, str] | None = None,
-    web_ports: dict[str, int] | None = None,
+    web_relays: dict[str, ClientWebRelay] | None = None,
 ) -> list[WifiClient] | None:
     if stations is None:
         return None
@@ -183,12 +200,13 @@ def wifi_clients(
     records = re.split(r"^Station ((?:[0-9a-f]{2}:){5}[0-9a-f]{2})\b", stations, flags=re.I | re.M)
     for mac, details in zip(records[1::2], records[2::2], strict=True):
         mac = mac.lower()
-        address = addresses.get(mac)
+        relay = (web_relays or {}).get(mac)
+        address = (relay.address if relay else None) or addresses.get(mac)
         label = (labels or {}).get(mac)
-        if address == device_ip:
-            name = "ASIAIR"
-        elif label:
+        if label:
             name = label
+        elif address == device_ip:
+            name = "ASIAIR"
         else:
             vendor = vendor_for_mac(mac, vendors or {}) or "Dispositivo Wi-Fi"
             name = f"{vendor} …{mac[-5:]}"
@@ -204,7 +222,7 @@ def wifi_clients(
             tx_packets=station_number(fields, "tx packets"),
             rx_bitrate=station_bitrate(fields, "rx bitrate"),
             tx_bitrate=station_bitrate(fields, "tx bitrate"),
-            web_port=(web_ports or {}).get(mac),
+            web_port=relay.port if relay else None,
         ))
     return clients
 
@@ -446,7 +464,7 @@ def main() -> None:
                 args.device_ip,
                 vendors=read_vendor_registry(),
                 labels=read_client_labels(),
-                web_ports=read_client_web_ports(),
+                web_relays=read_client_web_relays(),
             )
             payload = render_page(
                 read_status(args.lan_ip, args.wifi_ip, args.device_ip), stamp, clients,
