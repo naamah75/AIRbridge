@@ -33,17 +33,46 @@ sudo nmcli --show-secrets -g 802-11-wireless-security.psk connection show airbri
 
 The local bridge uses UDP 4720 for discovery and TCP 4400, 4700, 4800, 4801 and 4900 for the app.
 
-## Updating the status page
+## Updating an existing gateway
 
-On an existing AIRbridge installation, run these commands from the cloned repository to update the status page independently of the hotspot and relays.
+Run these commands from a clean checkout to update the gateway software and record its GitHub revision. The hotspot configuration and TCP relays keep running.
 
 ~~~sh
 git pull --ff-only
-sudo apt install iw ieee-data
-sudo install -m 0644 airbridge/status_web.py /usr/local/lib/airbridge/status_web.py
+sudo apt install iw ieee-data avahi-utils
+sudo install -m 0644 airbridge/discovery.py airbridge/status_web.py airbridge/update_check.py airbridge/update_source.py /usr/local/lib/airbridge/
 sudo install -d -m 0755 /usr/local/lib/airbridge/status_assets
 sudo install -m 0644 airbridge/status_assets/asiair-background.jpg airbridge/status_assets/asiair-favicon.png /usr/local/lib/airbridge/status_assets/
-sudo systemctl restart airbridge-status.service
+git rev-parse HEAD | sudo tee /usr/local/lib/airbridge/revision >/dev/null
+sudo install -m 0644 deploy/airbridge-update-check.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now airbridge-update-check.timer
+sudo systemctl start --no-block airbridge-update-check.service
+sudo systemctl restart airbridge-status.service airbridge-discovery.service
+~~~
+
+The **Aggiornamenti** panel compares the installed AIRbridge commit with GitHub `main` and counts the packages that APT would upgrade. A systemd timer requests a refresh of the APT indexes and runs the checks every six hours. If the refresh fails, the package count uses the indexes already present. The installed commit is available after installing from a clean Git checkout.
+
+To enable installation on demand, run `sudo bash deploy/enable-update-admin.sh` on the Pi. Open **Gestisci aggiornamenti** from the status page, verify the local TLS certificate on first use and log in as `admin`. Retrieve the generated password locally with `sudo cat /etc/airbridge-update-admin/password`. Check the certificate fingerprint separately with `sudo openssl x509 -in /etc/airbridge-update-admin/cert.pem -noout -fingerprint -sha256`.
+
+The AIRbridge job replaces the gateway discovery program, status page, update checker and status assets from the public GitHub commit. Updating the privileged helper, installer, hotspot configuration or systemd units requires a separate installation. The system job runs a standard APT upgrade without removing packages or requesting a reboot. Both jobs run only after an administrator clicks the corresponding button.
+
+## Linking to AIRcockpit
+
+The status page shows an **Apri AIRcockpit** button when a dashboard is configured or discovered. To pin a dashboard, write its HTTP or HTTPS URL on a single line in `/etc/airbridge/aircockpit-url` on the Raspberry Pi. This takes precedence over discovery.
+
+For automatic discovery, advertise an `_aircockpit._tcp` service over mDNS from the dashboard's LAN host. The announcement must contain the port published by Docker on that host and point to its LAN address. On an Avahi host, this can be done without changing the container by installing an `aircockpit.service` file in `/etc/avahi/services/`. This example advertises a dashboard published on port 3002.
+
+~~~xml
+<?xml version="1.0" standalone="no"?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<service-group>
+  <name replace-wildcards="yes">AIRcockpit on %h</name>
+  <service protocol="ipv4">
+    <type>_aircockpit._tcp</type>
+    <port>3002</port>
+  </service>
+</service-group>
 ~~~
 
 ## Optional Internet access for Telescope Network

@@ -17,11 +17,19 @@ device_ip=192.168.77.10
 systemctl is-active --quiet airbridge-dhcp.service
 install -d -m 0755 /usr/local/lib/airbridge
 install -m 0644 "$source_dir/airbridge/discovery.py" "$source_dir/airbridge/status_web.py" /usr/local/lib/airbridge/
+install -m 0644 "$source_dir/airbridge/update_check.py" "$source_dir/airbridge/update_source.py" /usr/local/lib/airbridge/
+if git -C "$source_dir" diff --quiet HEAD -- && revision=$(git -C "$source_dir" rev-parse --verify HEAD 2>/dev/null); then
+    printf '%s\n' "$revision" > /usr/local/lib/airbridge/revision
+    chmod 0644 /usr/local/lib/airbridge/revision
+else
+    rm -f /usr/local/lib/airbridge/revision
+fi
 install -d -m 0755 /usr/local/lib/airbridge/status_assets
 install -m 0644 "$source_dir/airbridge/status_assets/asiair-background.jpg" "$source_dir/airbridge/status_assets/asiair-favicon.png" /usr/local/lib/airbridge/status_assets/
 if ! getent passwd airbridge-status >/dev/null; then
     useradd --system --user-group --no-create-home --shell /usr/sbin/nologin airbridge-status
 fi
+install -m 0644 "$source_dir/deploy/airbridge-update-check.service" "$source_dir/deploy/airbridge-update-check.timer" /etc/systemd/system/
 
 cat > /etc/systemd/system/airbridge-discovery.service <<EOF
 [Unit]
@@ -112,6 +120,8 @@ for unit in "${units[@]}"; do
 done
 systemd-analyze verify "${units[@]}"
 systemctl daemon-reload
+systemctl enable --now airbridge-update-check.timer
+systemctl start --no-block airbridge-update-check.service
 systemctl enable "${units[@]}"
 systemctl restart "${units[@]}"
 if [[ $# == 1 ]]; then

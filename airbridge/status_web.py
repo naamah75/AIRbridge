@@ -16,6 +16,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from time import monotonic
 from typing import NamedTuple
+from urllib.parse import urlsplit
+
+if __package__:
+    from .update_source import STATE_FILE, valid_revision
+else:
+    from update_source import STATE_FILE, valid_revision
 
 
 class WifiClient(NamedTuple):
@@ -47,6 +53,8 @@ SERVICE_UNITS = {
     "Accesso Internet ASIAIR": "airbridge-internet.service",
 }
 NETWORK_STATE = "Stato di rete ASIAIR"
+AIRCOCKPIT_URL_FILE = Path("/etc/airbridge/aircockpit-url")
+AIRCOCKPIT_SERVICE = "_aircockpit._tcp"
 STATUS_ASSETS = {
     "/status-assets/asiair-background.jpg": "image/jpeg",
     "/status-assets/asiair-favicon.png": "image/png",
@@ -100,6 +108,50 @@ def command(*args: str, require_success: bool = False) -> str | None:
     if require_success and result.returncode:
         return None
     return result.stdout.strip()
+
+
+def configured_aircockpit_url() -> str | None:
+    try:
+        url = AIRCOCKPIT_URL_FILE.read_text(encoding="utf-8").strip()
+        parts = urlsplit(url)
+        if (
+            parts.scheme in {"http", "https"} and parts.hostname and parts.username is None
+            and parts.password is None and not re.search(r"\s|[\x00-\x1f\x7f\\]", url)
+            and parts.port != 0
+        ):
+            return url
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+@lru_cache(maxsize=8)
+def discover_aircockpit(lan_ip: str, refresh_window: int) -> str | None:
+    interfaces = command("ip", "-o", "-4", "addr", "show", "dev", "eth0", "scope", "global") or ""
+    cidrs = re.findall(r"\binet (" + re.escape(lan_ip) + r"/\d{1,2})\b", interfaces)
+    if not cidrs:
+        return None
+    network = ipaddress.IPv4Interface(cidrs[0]).network
+    services = command("avahi-browse", "-rptk", AIRCOCKPIT_SERVICE, require_success=True) or ""
+    endpoints = set()
+    for line in services.splitlines():
+        fields = line.split(";", 9)
+        if len(fields) < 9 or fields[:3] != ["=", "eth0", "IPv4"] or fields[4:6] != [AIRCOCKPIT_SERVICE, "local"]:
+            continue
+        try:
+            address, port = ipaddress.IPv4Address(fields[7]), int(fields[8])
+        except ValueError:
+            continue
+        if address in network and address not in (network.network_address, network.broadcast_address) and 1 <= port <= 65535:
+            endpoints.add((address, port))
+    if not endpoints:
+        return None
+    address, port = min(endpoints)
+    return f"http://{address}:{port}/"
+
+
+def aircockpit_url(lan_ip: str) -> str | None:
+    return configured_aircockpit_url() or discover_aircockpit(lan_ip, int(monotonic() // 30))
 
 
 def wifi_clients(
@@ -224,6 +276,57 @@ def render_rows(rows: list[tuple[str, str]], *, indicators: bool = False) -> str
     return "".join(parts)
 
 
+def read_updates() -> dict:
+    try:
+        state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def render_updates(state: dict, admin_url: str | None = None) -> str:
+    installed = valid_revision(str(state.get("installed_revision")))
+    base = valid_revision(str(state.get("base_revision")))
+    latest = valid_revision(str(state.get("latest_revision")))
+    pending = state.get("pending_packages")
+    if installed is None and base:
+        airbridge = f"Versione locale · base GitHub {base[:7]}"
+        if latest and latest != base:
+            airbridge += f" · GitHub ora a {latest[:7]}"
+        elif latest is None:
+            airbridge += " · controllo GitHub non disponibile"
+    elif latest is None:
+        airbridge = "Controllo GitHub non disponibile" if state else "In attesa del primo controllo"
+    elif installed is None:
+        airbridge = f"GitHub {latest[:7]} · versione installata non registrata"
+    elif installed == latest:
+        airbridge = f"Aggiornato · {installed[:7]}"
+    else:
+        airbridge = f"Aggiornamento disponibile · {installed[:7]} → {latest[:7]}"
+    if type(pending) is not int or pending < 0:
+        system = "Controllo APT non disponibile" if state else "In attesa del primo controllo"
+    elif pending == 0:
+        system = "Nessun pacchetto aggiornabile"
+    elif pending == 1:
+        system = "1 pacchetto aggiornabile"
+    else:
+        system = f"{pending} pacchetti aggiornabili"
+    rows = [("AIRbridge", airbridge), ("Sistema operativo", system)]
+    checked_at = state.get("checked_at")
+    if isinstance(checked_at, str):
+        try:
+            stamp = datetime.fromisoformat(checked_at).astimezone(UTC)
+        except ValueError:
+            pass
+        else:
+            rows.append(("Ultimo controllo", stamp.strftime("%Y-%m-%d %H:%M UTC")))
+    action = (
+        f'<a class="cockpit-link" href="{html.escape(admin_url, quote=True)}">Gestisci aggiornamenti</a>'
+        if admin_url else ""
+    )
+    return f"<section><h2>Aggiornamenti</h2><dl>{render_rows(rows)}</dl>{action}</section>"
+
+
 def render_signal(signal: int | None) -> str:
     if signal is None:
         return ""
@@ -279,6 +382,9 @@ def render_client(client: WifiClient, links: tuple[str, ...]) -> str:
 def render_page(
     rows: list[tuple[str, str]], observed_at: str, clients: list[WifiClient] | None = None,
     web_links: dict[str, tuple[str, ...]] | None = None,
+    cockpit_url: str | None = None,
+    updates: dict | None = None,
+    update_admin_url: str | None = None,
 ) -> bytes:
     services = [row for row in rows if row[0] in SERVICE_UNITS or row[0] == NETWORK_STATE]
     network = [row for row in rows if row[0] not in SERVICE_UNITS and row[0] != NETWORK_STATE]
@@ -290,6 +396,10 @@ def render_page(
     else:
         station_list = '<p class="empty">Nessun dispositivo associato.</p>'
     note = '<p class="web-note">I link aprono gli indirizzi dell’hotspot e richiedono un percorso di rete verso quei dispositivi.</p>' if any((web_links or {}).values()) else ""
+    cockpit_link = (
+        f'<a class="cockpit-link" href="{html.escape(cockpit_url, quote=True)}">Apri AIRcockpit</a>'
+        if cockpit_url else ""
+    )
     return f"""<!doctype html>
 <html lang="it"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -304,7 +414,11 @@ header{{position:relative;isolation:isolate;overflow:hidden;display:flex;flex-di
 header::before{{content:"";position:absolute;inset:0 0 0 auto;z-index:-1;width:min(100%,36rem);background:linear-gradient(90deg,#0b141e 37%,transparent 72%),url("/status-assets/asiair-background.jpg") right 47% / auto 116% no-repeat;opacity:.86}}
 h1{{font-size:clamp(2.4rem,8vw,4rem);line-height:1;letter-spacing:-.055em;margin:0;color:var(--accent)}}
 header p,.empty{{margin:0;color:var(--muted)}}header p{{font-size:.83rem}}
+.cockpit-link{{background:#0b141e;color:var(--accent);border:1px solid var(--line);border-radius:.5rem;padding:.38rem .65rem;font-size:.83rem;text-decoration:none}}
+.cockpit-link:hover,.cockpit-link:focus-visible{{border-color:var(--accent)}}
+section .cockpit-link{{display:inline-block;margin-top:.4rem}}
 .panels{{display:grid;grid-template-columns:1.25fr 1fr;gap:1rem;margin-bottom:1rem}}
+main > section + section{{margin-top:1rem}}
 section{{background:#111c27;border:1px solid var(--line);border-radius:1rem;padding:1.15rem 1.25rem;min-width:0}}
 h2{{font-size:1.05rem;margin:0 0 .7rem;letter-spacing:.01em}}
 dl,.clients{{margin:0;padding:0}}
@@ -328,12 +442,13 @@ dt,.address{{color:var(--muted)}}dd{{margin:0;text-align:right;font-variant-nume
 .lit{{background:var(--accent)}}.level-1 .lit{{background:#ff8c90}}.level-2 .lit{{background:#ffcd77}}
 @media(max-width:640px){{.panels{{grid-template-columns:1fr}}header::before{{opacity:.64}}header p{{max-inline-size:66%;font-size:.76rem}}}}
 </style></head><body><main>
-<header><h1>AIRbridge</h1><p>Aggiornato alle {html.escape(observed_at)} UTC</p></header>
+<header><h1>AIRbridge</h1><p>Aggiornato alle {html.escape(observed_at)} UTC</p>{cockpit_link}</header>
 <div class="panels">
 <section><h2>Stato dei servizi</h2><dl>{render_rows(services, indicators=True)}</dl></section>
 <section><h2>Rete e sistema</h2><dl>{render_rows(network)}</dl></section>
 </div>
 <section><h2>Dispositivi connessi all’hotspot</h2>{station_list}{note}</section>
+{render_updates(updates or {}, update_admin_url)}
 </main></body></html>""".encode()
 
 
@@ -370,6 +485,12 @@ def main() -> None:
             payload = render_page(
                 read_status(args.lan_ip, args.wifi_ip, args.device_ip), stamp, clients,
                 web_links=read_web_links(clients, args.wifi_ip),
+                cockpit_url=aircockpit_url(args.lan_ip),
+                updates=read_updates(),
+                update_admin_url=(
+                    f"https://{args.lan_ip}:8443/"
+                    if Path("/etc/airbridge-update-admin-enabled").is_file() else None
+                ),
             )
             self.send_payload(payload, "text/html; charset=utf-8", "no-store")
 

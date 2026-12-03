@@ -1,0 +1,11 @@
+[Unit]
+Description=Apply requested AIRbridge update (%i)
+Wants=network-online.target
+After=network-online.target airbridge-update-check.service
+
+[Service]
+Type=oneshot
+StateDirectory=airbridge-update-jobs
+ExecStart=/usr/bin/python3 /usr/local/lib/airbridge/apply_update.py %i
+ExecStopPost=/usr/bin/systemctl start --no-block airbridge-update-check.service
+TimeoutStartSec=infinity

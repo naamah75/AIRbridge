@@ -1,0 +1,14 @@
+[Unit]
+Description=Check AIRbridge and Debian updates
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=airbridge-status
+StateDirectory=airbridge-updates
+ExecStartPre=-+/usr/bin/apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update
+ExecStart=/usr/bin/python3 /usr/local/lib/airbridge/update_check.py
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes

@@ -1,0 +1,16 @@
+[Unit]
+Description=AIRbridge HTTPS update administration
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=airbridge-updater
+EnvironmentFile=/etc/airbridge-update-admin/lan
+ExecStart=/usr/bin/python3 /usr/local/lib/airbridge/update_admin.py ${AIRBRIDGE_LAN_IP}
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

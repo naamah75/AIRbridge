@@ -1,10 +1,81 @@
 import unittest
+from io import BytesIO
 from unittest.mock import patch
 
-from airbridge.status_web import WifiClient, read_web_links, render_page, vendor_for_mac, wifi_clients
+from airbridge.status_web import (
+    WifiClient, aircockpit_url, configured_aircockpit_url, discover_aircockpit, read_web_links,
+    render_page, vendor_for_mac, wifi_clients,
+)
+from airbridge.update_source import latest_revision
+from airbridge.update_admin import available_jobs
 
 
 class StatusPageTests(unittest.TestCase):
+    def test_update_actions_need_known_installed_version_or_pending_packages(self):
+        state = '{"installed_revision":null,"latest_revision":"' + "a" * 40 + '","pending_packages":14}'
+        with patch("pathlib.Path.read_text", return_value=state):
+            self.assertEqual(available_jobs(), {"/system"})
+        with patch("pathlib.Path.read_text", return_value=state.replace("null", '"' + "b" * 40 + '"')):
+            self.assertEqual(available_jobs(), {"/airbridge", "/system"})
+
+    def test_latest_revision_uses_first_commit_in_atom_feed(self):
+        atom = (
+            '<feed xmlns="http://www.w3.org/2005/Atom"><id>repository</id>'
+            f'<entry><id>tag:github.com,2008:Grit::Commit/{"a" * 40}</id></entry>'
+            f'<entry><id>tag:github.com,2008:Grit::Commit/{"b" * 40}</id></entry>'
+            '</feed>'
+        )
+        with patch("airbridge.update_source.urlopen", return_value=BytesIO(atom.encode())):
+            self.assertEqual(latest_revision(), "a" * 40)
+        with patch("airbridge.update_source.urlopen", return_value=BytesIO(b"unavailable")):
+            self.assertIsNone(latest_revision())
+
+    def test_update_panel_keeps_unavailable_and_zero_distinct(self):
+        unknown = render_page([], "", updates={"pending_packages": None, "latest_revision": "a" * 40}).decode()
+        self.assertIn("versione installata non registrata", unknown)
+        self.assertIn("Controllo APT non disponibile", unknown)
+        available = render_page([], "", updates={
+            "pending_packages": 0, "installed_revision": "b" * 40, "latest_revision": "a" * 40,
+        }).decode()
+        self.assertIn("Aggiornamento disponibile", available)
+        self.assertIn("Nessun pacchetto aggiornabile", available)
+
+    def test_local_build_is_labelled_with_public_base_without_enabling_application_update(self):
+        state = {"base_revision": "a" * 40, "latest_revision": "b" * 40, "pending_packages": 0}
+        page = render_page([], "", updates=state).decode()
+        self.assertIn("Versione locale · base GitHub aaaaaaa · GitHub ora a bbbbbbb", page)
+        with patch("pathlib.Path.read_text", return_value='{"base_revision":"' + "a" * 40 + '","latest_revision":"' + "b" * 40 + '"}'):
+            self.assertNotIn("/airbridge", available_jobs())
+
+    def test_explicit_aircockpit_url_takes_precedence(self):
+        url = "http://192.168.10.32:3002/"
+        with patch("airbridge.status_web.configured_aircockpit_url", return_value=url), patch(
+            "airbridge.status_web.discover_aircockpit"
+        ) as browse:
+            self.assertEqual(aircockpit_url("192.168.10.198"), url)
+        browse.assert_not_called()
+        page = render_page([], "2026-12-03 20:00:00", cockpit_url=url).decode()
+        self.assertIn(f'href="{url}">Apri AIRcockpit</a>', page)
+        self.assertNotIn("Apri AIRcockpit", render_page([], "").decode())
+
+    def test_configured_cockpit_link_rejects_non_web_url_and_credentials(self):
+        for value in ("javascript:alert(1)", "http://user:password@192.168.10.32/", "http://example.test:99999/"):
+            with self.subTest(value=value), patch("pathlib.Path.read_text", return_value=value):
+                self.assertIsNone(configured_aircockpit_url())
+
+    def test_discovery_uses_resolved_aircockpit_on_ethernet_subnet(self):
+        with patch("airbridge.status_web.command", side_effect=[
+            "2: eth0 inet 192.168.10.198/24 scope global eth0",
+            (
+                "+;eth0;IPv4;AIRcockpit;_aircockpit._tcp;local\n"
+                "=;wlan0;IPv4;Other;_aircockpit._tcp;local;other.local;192.168.10.1;3002;\n"
+                "=;eth0;IPv4;Offsite;_aircockpit._tcp;local;offsite.local;192.168.11.32;3002;\n"
+                "=;eth0;IPv4;Wrong;_http._tcp;local;wrong.local;192.168.10.3;3002;\n"
+                "=;eth0;IPv4;AIRcockpit;_aircockpit._tcp;local;web.local;192.168.10.32;3100;"
+            ),
+        ]):
+            self.assertEqual(discover_aircockpit("192.168.10.198", 0), "http://192.168.10.32:3100/")
+
     def test_only_associated_clients_are_listed_and_missing_ip_is_allowed(self):
         stations = (
             "Station 02:00:00:00:00:01\n\tsignal: -62 [-62] dBm\n"
