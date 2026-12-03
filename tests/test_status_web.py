@@ -3,7 +3,7 @@ from io import BytesIO
 from unittest.mock import patch
 
 from airbridge.status_web import (
-    WifiClient, aircockpit_url, configured_aircockpit_url, discover_aircockpit, read_web_links,
+    WifiClient, aircockpit_url, configured_aircockpit_url, discover_aircockpit,
     render_page, vendor_for_mac, wifi_clients,
 )
 from airbridge.update_source import latest_revision
@@ -103,7 +103,7 @@ class StatusPageTests(unittest.TestCase):
                 "Station 02:11:22:33:44:55", None, "192.168.77.10",
                 vendors=vendors, labels={"02:11:22:33:44:55": "Extender TP-Link"},
             ),
-            [WifiClient("Extender TP-Link …44:55", "IP non rilevato", None)],
+            [WifiClient("Extender TP-Link", "IP non rilevato", None)],
         )
 
     def test_status_values_are_escaped_and_page_refreshes(self):
@@ -144,18 +144,19 @@ class StatusPageTests(unittest.TestCase):
         self.assertIn("58,5 Mbit/s", page)
         self.assertIn("1,0 Mbit/s", page)
 
-    def test_device_links_only_probe_hotspot_clients(self):
-        clients = [
-            WifiClient("Extender", "192.168.77.33", None),
-            WifiClient("Raspberry", "192.168.77.1", None),
-            WifiClient("Altro", "10.0.0.1", None),
-            WifiClient("Senza IPv4", "IP non rilevato", None),
-        ]
-        with patch("airbridge.status_web.probe_web_links", return_value=("https://192.168.77.33/",)) as probe:
-            links = read_web_links(clients, "192.168.77.1")
-        probe.assert_called_once()
-        self.assertEqual(probe.call_args.args[:2], ("192.168.77.33", "192.168.77.1"))
-        page = render_page([], "2026-12-03 20:00:00", clients, links).decode()
-        self.assertIn('href="https://192.168.77.33/"', page)
-        self.assertIn("percorso di rete", page)
-        self.assertNotIn('href="http://10.0.0.1/"', page)
+    def test_lan_status_shows_hotspot_address_as_plain_text(self):
+        clients = [WifiClient("Extender", "192.168.77.33", None)]
+        page = render_page([], "2026-12-03 20:00:00", clients).decode()
+        self.assertIn('<span class="address">192.168.77.33</span>', page)
+        self.assertNotRegex(page, r'href="https?://192\.168\.77\.33')
+
+    def test_explicit_relay_renders_lan_link_and_configured_name(self):
+        mac = "02:11:22:33:44:55"
+        clients = wifi_clients(
+            f"Station {mac}", None, "192.168.77.10",
+            labels={mac: "TP-Link RE330"}, web_ports={mac: 8081},
+        )
+        page = render_page([], "", clients, lan_ip="10.0.0.198").decode()
+        self.assertIn("<strong>TP-Link RE330</strong>", page)
+        self.assertIn('href="http://10.0.0.198:8081/">Apri gestione</a>', page)
+        self.assertNotIn("…44:55", page)

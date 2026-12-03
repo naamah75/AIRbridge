@@ -57,6 +57,16 @@ To enable installation on demand, run `sudo bash deploy/enable-update-admin.sh` 
 
 The AIRbridge job replaces the gateway discovery program, status page, update checker and status assets from the public GitHub commit. Updating the privileged helper, installer, hotspot configuration or systemd units requires a separate installation. The system job runs a standard APT upgrade without removing packages or requesting a reboot. Both jobs run only after an administrator clicks the corresponding button.
 
+## Opening a hotspot device from the LAN
+
+You can publish the HTTP management page of one hotspot device through a dedicated Ethernet port on the Pi. Associate the device with the AIRbridge hotspot and use its current hotspot IPv4 address, its Wi-Fi MAC address and a free LAN port. This example uses a sample client address and MAC.
+
+~~~sh
+sudo bash deploy/enable-client-web-relay.sh 02:00:00:00:00:01 192.168.77.25 8081
+~~~
+
+The status page displays **Apri gestione** for the configured device while it is associated. The relay checks the device's MAC address, keeps its original login page and accepts other LAN devices on the dedicated port. The client must keep its configured hotspot IP, or the relay must be configured again with the new IP. Use the optional fourth argument when the device serves HTTP on a port other than 80. For a known client, its assigned name is displayed on its own.
+
 ## Linking to AIRcockpit
 
 The status page shows an **Apri AIRcockpit** button when a dashboard is configured or discovered. To pin a dashboard, write its HTTP or HTTPS URL on a single line in `/etc/airbridge/aircockpit-url` on the Raspberry Pi. This takes precedence over discovery.
@@ -99,8 +109,8 @@ Local discovery and opening the device in the official app were verified on firm
 
 - Local discovery, TCP forwarding, the Raspberry Pi status page and a guided installer.
 - The status page shows service LEDs, associated Wi-Fi clients, local manufacturer lookup, and per-client RX/TX counters, link rates and signal bars when reported by the driver.
-- The status page links directly to the standard HTTP and HTTPS endpoints that respond on the hotspot. The browser needs a route to the device.
 - The status page serves its ASIAIR-themed header image and favicon locally.
+- Optional per-client HTTP relays link to the device management page from the LAN. Verified with the TP-Link RE330.
 - Telescope Network rebind worked in the official ZWO app on the tested setup after the ASIAIR received updated DHCP settings.
 
 ## License

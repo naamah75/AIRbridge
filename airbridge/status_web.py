@@ -3,13 +3,10 @@
 import argparse
 import csv
 import html
-import http.client
 import ipaddress
 import json
 import re
-import ssl
 import subprocess
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -34,6 +31,7 @@ class WifiClient(NamedTuple):
     tx_packets: int | None = None
     rx_bitrate: str | None = None
     tx_bitrate: str | None = None
+    web_port: int | None = None
 
 
 def station_number(fields: dict[str, str], key: str) -> int | None:
@@ -91,6 +89,16 @@ def read_client_labels() -> dict[str, str]:
     if not isinstance(labels, dict):
         return {}
     return {mac.lower(): label.strip() for mac, label in labels.items() if isinstance(label, str) and label.strip()}
+
+
+def read_client_web_ports() -> dict[str, int]:
+    try:
+        ports = json.loads(Path("/etc/airbridge/client-web-relays.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(ports, dict):
+        return {}
+    return {mac.lower(): port for mac, port in ports.items() if type(port) is int and 1 <= port <= 65535}
 
 
 def vendor_for_mac(mac: str, vendors: dict[str, str]) -> str | None:
@@ -157,6 +165,7 @@ def aircockpit_url(lan_ip: str) -> str | None:
 def wifi_clients(
     stations: str | None, neighbors: str | None, device_ip: str, *,
     vendors: dict[str, str] | None = None, labels: dict[str, str] | None = None,
+    web_ports: dict[str, int] | None = None,
 ) -> list[WifiClient] | None:
     if stations is None:
         return None
@@ -173,12 +182,16 @@ def wifi_clients(
     clients = []
     records = re.split(r"^Station ((?:[0-9a-f]{2}:){5}[0-9a-f]{2})\b", stations, flags=re.I | re.M)
     for mac, details in zip(records[1::2], records[2::2], strict=True):
-        address = addresses.get(mac.lower())
+        mac = mac.lower()
+        address = addresses.get(mac)
+        label = (labels or {}).get(mac)
         if address == device_ip:
             name = "ASIAIR"
+        elif label:
+            name = label
         else:
-            label = (labels or {}).get(mac.lower()) or vendor_for_mac(mac, vendors or {}) or "Dispositivo Wi-Fi"
-            name = f"{label} …{mac[-5:]}"
+            vendor = vendor_for_mac(mac, vendors or {}) or "Dispositivo Wi-Fi"
+            name = f"{vendor} …{mac[-5:]}"
         fields = dict(re.findall(r"^[ \t]+([^:\r\n]+):[ \t]*([^\r\n]*)", details, re.M))
         signal = station_number(fields, "signal")
         if signal is None or signal >= 0:
@@ -191,6 +204,7 @@ def wifi_clients(
             tx_packets=station_number(fields, "tx packets"),
             rx_bitrate=station_bitrate(fields, "rx bitrate"),
             tx_bitrate=station_bitrate(fields, "tx bitrate"),
+            web_port=(web_ports or {}).get(mac),
         ))
     return clients
 
@@ -223,49 +237,6 @@ def read_status(lan_ip: str, wifi_ip: str, device_ip: str) -> list[tuple[str, st
     except (OSError, ValueError, IndexError):
         pass
     return rows
-
-
-@lru_cache(maxsize=256)
-def probe_web_links(address: str, wifi_ip: str, refresh_window: int) -> tuple[str, ...]:
-    # The time bucket expires both positive and negative observations periodically.
-    links = []
-    for scheme in ("http", "https"):
-        options = {"timeout": 0.6, "source_address": (wifi_ip, 0)}
-        if scheme == "https":
-            # Discovery sends no credentials and accepts appliance self-signed certificates.
-            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-            context.check_hostname = False
-            context.verify_mode = ssl.CERT_NONE
-            connection = http.client.HTTPSConnection(address, context=context, **options)
-        else:
-            connection = http.client.HTTPConnection(address, **options)
-        try:
-            connection.request("HEAD", "/", headers={"Connection": "close"})
-            with connection.getresponse():
-                links.append(f"{scheme}://{address}/")
-        except (OSError, http.client.HTTPException):
-            continue
-        finally:
-            connection.close()
-    return tuple(links)
-
-
-def read_web_links(clients: list[WifiClient] | None, wifi_ip: str) -> dict[str, tuple[str, ...]]:
-    hotspot = ipaddress.IPv4Network(f"{wifi_ip}/24", strict=False)
-    addresses = set()
-    for client in clients or []:
-        try:
-            address = ipaddress.IPv4Address(client.address)
-        except ValueError:
-            continue
-        if address in hotspot and address not in (hotspot.network_address, hotspot.broadcast_address) and str(address) != wifi_ip:
-            addresses.add(str(address))
-    if not addresses:
-        return {}
-    targets = sorted(addresses)
-    window = int(monotonic() // 30)
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        return dict(zip(targets, pool.map(lambda address: probe_web_links(address, wifi_ip, window), targets), strict=True))
 
 
 def render_rows(rows: list[tuple[str, str]], *, indicators: bool = False) -> str:
@@ -367,35 +338,33 @@ def render_client_metrics(client: WifiClient) -> str:
     )
 
 
-def render_client(client: WifiClient, links: tuple[str, ...]) -> str:
-    buttons = "".join(
-        f'<a href="{html.escape(link, quote=True)}" target="_blank" rel="noopener noreferrer">{link.split(":", 1)[0].upper()}</a>'
-        for link in links
+def render_client(client: WifiClient, lan_ip: str | None) -> str:
+    link = (
+        f'<a class="cockpit-link" href="http://{html.escape(lan_ip, quote=True)}:{client.web_port}/">Apri gestione</a>'
+        if lan_ip and client.web_port else ""
     )
-    web_links = f'<span class="web-links">{buttons}</span>' if buttons else ""
     return (
         f'<li><div><strong>{html.escape(client.name)}</strong><span class="address">{html.escape(client.address)}</span>'
-        f"{web_links}</div>{render_client_metrics(client)}{render_signal(client.signal_dbm)}</li>"
+        f"{link}</div>{render_client_metrics(client)}{render_signal(client.signal_dbm)}</li>"
     )
 
 
 def render_page(
     rows: list[tuple[str, str]], observed_at: str, clients: list[WifiClient] | None = None,
-    web_links: dict[str, tuple[str, ...]] | None = None,
     cockpit_url: str | None = None,
     updates: dict | None = None,
     update_admin_url: str | None = None,
+    lan_ip: str | None = None,
 ) -> bytes:
     services = [row for row in rows if row[0] in SERVICE_UNITS or row[0] == NETWORK_STATE]
     network = [row for row in rows if row[0] not in SERVICE_UNITS and row[0] != NETWORK_STATE]
     if clients is None:
         station_list = '<p class="empty">Stato delle associazioni non disponibile.</p>'
     elif clients:
-        stations = "".join(render_client(client, (web_links or {}).get(client.address, ())) for client in clients)
+        stations = "".join(render_client(client, lan_ip) for client in clients)
         station_list = f'<ul class="clients">{stations}</ul>'
     else:
         station_list = '<p class="empty">Nessun dispositivo associato.</p>'
-    note = '<p class="web-note">I link aprono gli indirizzi dell’hotspot e richiedono un percorso di rete verso quei dispositivi.</p>' if any((web_links or {}).values()) else ""
     cockpit_link = (
         f'<a class="cockpit-link" href="{html.escape(cockpit_url, quote=True)}">Apri AIRcockpit</a>'
         if cockpit_url else ""
@@ -431,10 +400,6 @@ dt,.address{{color:var(--muted)}}dd{{margin:0;text-align:right;font-variant-nume
 .metrics{{border-collapse:collapse;font-size:.82rem;font-variant-numeric:tabular-nums;text-align:left}}
 .metrics th,.metrics td{{padding:.1rem .7rem .1rem 0}}
 .metrics thead,.metrics tbody th{{color:var(--muted)}}
-.web-links{{display:flex;gap:.45rem;margin-top:.42rem}}
-.web-links a{{font-size:.77rem;color:var(--accent);border:1px solid var(--line);border-radius:.35rem;padding:.24rem .45rem;text-decoration:none}}
-.web-links a:hover,.web-links a:focus-visible{{border-color:var(--accent)}}
-.web-note{{font-size:.82rem;color:var(--muted);margin:.7rem 0 0}}
 .signal{{display:flex;align-items:center;gap:.65rem;white-space:nowrap;color:var(--muted);font-size:.82rem;font-variant-numeric:tabular-nums}}
 .bars{{display:inline-flex;align-items:end;gap:3px;height:20px;flex-shrink:0}}
 .bar{{width:4px;height:30%;border-radius:2px;background:#374b5b}}
@@ -447,7 +412,7 @@ dt,.address{{color:var(--muted)}}dd{{margin:0;text-align:right;font-variant-nume
 <section><h2>Stato dei servizi</h2><dl>{render_rows(services, indicators=True)}</dl></section>
 <section><h2>Rete e sistema</h2><dl>{render_rows(network)}</dl></section>
 </div>
-<section><h2>Dispositivi connessi all’hotspot</h2>{station_list}{note}</section>
+<section><h2>Dispositivi connessi all’hotspot</h2>{station_list}</section>
 {render_updates(updates or {}, update_admin_url)}
 </main></body></html>""".encode()
 
@@ -481,12 +446,13 @@ def main() -> None:
                 args.device_ip,
                 vendors=read_vendor_registry(),
                 labels=read_client_labels(),
+                web_ports=read_client_web_ports(),
             )
             payload = render_page(
                 read_status(args.lan_ip, args.wifi_ip, args.device_ip), stamp, clients,
-                web_links=read_web_links(clients, args.wifi_ip),
                 cockpit_url=aircockpit_url(args.lan_ip),
                 updates=read_updates(),
+                lan_ip=args.lan_ip,
                 update_admin_url=(
                     f"https://{args.lan_ip}:8443/"
                     if Path("/etc/airbridge-update-admin-enabled").is_file() else None
