@@ -17,6 +17,8 @@ device_ip=192.168.77.10
 systemctl is-active --quiet airbridge-dhcp.service
 install -d -m 0755 /usr/local/lib/airbridge
 install -m 0644 "$source_dir/airbridge/discovery.py" "$source_dir/airbridge/status_web.py" /usr/local/lib/airbridge/
+install -d -m 0755 /usr/local/lib/airbridge/status_assets
+install -m 0644 "$source_dir/airbridge/status_assets/asiair-background.jpg" "$source_dir/airbridge/status_assets/asiair-favicon.png" /usr/local/lib/airbridge/status_assets/
 if ! getent passwd airbridge-status >/dev/null; then
     useradd --system --user-group --no-create-home --shell /usr/sbin/nologin airbridge-status
 fi

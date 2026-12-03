@@ -41,6 +41,8 @@ On an existing AIRbridge installation, run these commands from the cloned reposi
 git pull --ff-only
 sudo apt install iw ieee-data
 sudo install -m 0644 airbridge/status_web.py /usr/local/lib/airbridge/status_web.py
+sudo install -d -m 0755 /usr/local/lib/airbridge/status_assets
+sudo install -m 0644 airbridge/status_assets/asiair-background.jpg airbridge/status_assets/asiair-favicon.png /usr/local/lib/airbridge/status_assets/
 sudo systemctl restart airbridge-status.service
 ~~~
 
@@ -67,9 +69,13 @@ Local discovery and opening the device in the official app were verified on firm
 ## Release notes
 
 - Local discovery, TCP forwarding, the Raspberry Pi status page and a guided installer.
-- The status page shows service LEDs, associated Wi-Fi clients, local manufacturer lookup and signal bars when the driver reports signal strength.
+- The status page shows service LEDs, associated Wi-Fi clients, local manufacturer lookup, and per-client RX/TX counters, link rates and signal bars when reported by the driver.
+- The status page links directly to the standard HTTP and HTTPS endpoints that respond on the hotspot. The browser needs a route to the device.
+- The status page serves its ASIAIR-themed header image and favicon locally.
 - Telescope Network rebind worked in the official ZWO app on the tested setup after the ASIAIR received updated DHCP settings.
 
 ## License
+
+The ASIAIR branding and product imagery depict ZWO's ASIAIR. AIRbridge is an independent project.
 
 MIT. This is an independent project for use with ZWO ASIAIR hardware.
