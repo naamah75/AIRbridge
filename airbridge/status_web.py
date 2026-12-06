@@ -5,15 +5,229 @@ import csv
 import html
 import ipaddress
 import json
+import os
 import re
+import socket
 import subprocess
+import sys
 from datetime import UTC, datetime
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from time import monotonic
+from socketserver import BaseRequestHandler, ThreadingTCPServer
+from statistics import median
+from threading import Lock, Thread
+from time import monotonic, perf_counter_ns, sleep
 from typing import NamedTuple
 from urllib.parse import urlsplit
+
+
+DIAGNOSTIC_SIZE = 4 * 1024 * 1024
+DIAGNOSTIC_DATA = bytes(DIAGNOSTIC_SIZE)
+PROXY_BINARY = Path("/usr/lib/systemd/systemd-socket-proxyd")
+
+
+class DiagnosticEcho(BaseRequestHandler):
+    def handle(self) -> None:
+        try:
+            while byte := self.request.recv(1):
+                self.request.sendall(byte)
+        except OSError:
+            return
+
+
+def relay_latency() -> float | None:
+    if not PROXY_BINARY.is_file() or os.name != "posix":
+        return None
+
+    def elapsed(connection: socket.socket) -> int:
+        start = perf_counter_ns()
+        connection.sendall(b"x")
+        if connection.recv(1) != b"x":
+            raise OSError("Diagnostic echo closed")
+        return perf_counter_ns() - start
+
+    activate = (
+        "import os,sys;"
+        "os.dup2(int(sys.argv[1]),3,inheritable=True);"
+        "os.environ.update(LISTEN_PID=str(os.getpid()),LISTEN_FDS='1');"
+        "os.execv(sys.argv[2],sys.argv[2:])"
+    )
+    try:
+        with ThreadingTCPServer(("127.0.0.1", 0), DiagnosticEcho) as echo, socket.socket() as listener:
+            echo.daemon_threads = True
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            worker = Thread(target=echo.serve_forever, kwargs={"poll_interval": .05}, daemon=True)
+            worker.start()
+            try:
+                fd = listener.fileno()
+                with subprocess.Popen(
+                    [sys.executable, "-c", activate, str(fd), str(PROXY_BINARY), f"127.0.0.1:{echo.server_address[1]}"],
+                    pass_fds=(fd,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                ) as proxy:
+                    try:
+                        with (
+                            socket.create_connection(echo.server_address, timeout=1) as direct,
+                            socket.create_connection(listener.getsockname(), timeout=1) as relayed,
+                        ):
+                            elapsed(direct)
+                            elapsed(relayed)
+                            extra_ns = median(elapsed(relayed) - elapsed(direct) for _ in range(12))
+                    finally:
+                        if proxy.poll() is None:
+                            proxy.terminate()
+                            try:
+                                proxy.wait(timeout=1)
+                            except subprocess.TimeoutExpired:
+                                proxy.kill()
+                return max(0, extra_ns) / 1_000_000
+            finally:
+                echo.shutdown()
+                worker.join()
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def wifi_latency(device_ip: str) -> dict | None:
+    try:
+        result = subprocess.run(
+            ["/usr/bin/ping", "-n", "-c", "8", "-i", ".25", "-w", "4", "-I", "wlan0", device_ip],
+            capture_output=True, text=True, timeout=5, env={**os.environ, "LC_ALL": "C"},
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    counts = re.search(r"(\d+) packets transmitted, (\d+) received", result.stdout)
+    if not counts or not int(counts[1]):
+        return None
+    times = [float(value) for value in re.findall(r"time=([0-9.]+) ms", result.stdout)]
+    return {
+        "sent": int(counts[1]), "received": int(counts[2]),
+        "median_ms": median(times) if times else None, "max_ms": max(times) if times else None,
+    }
+
+
+def wifi_counters(mac: str) -> tuple[int, int] | None:
+    station = command("/usr/sbin/iw", "dev", "wlan0", "station", "get", mac, require_success=True) or ""
+    counters = dict(re.findall(r"^\s*(rx|tx) bytes:\s*(\d+)", station, re.M))
+    if counters.keys() >= {"rx", "tx"}:
+        return int(counters["rx"]), int(counters["tx"])
+    return None
+
+
+def wifi_traffic(device_ip: str) -> dict | None:
+    def neighbor() -> str | None:
+        raw = command("ip", "-j", "-4", "neigh", "show", "to", device_ip, "dev", "wlan0") or "[]"
+        try:
+            rows = json.loads(raw)
+        except ValueError:
+            return None
+        if not isinstance(rows, list):
+            return None
+        return next((row["lladdr"] for row in rows if isinstance(row, dict) and row.get("lladdr")), None)
+
+    mac = neighbor()
+    before = wifi_counters(mac) if mac else None
+    if not before:
+        return None
+    start = monotonic()
+    sleep(2)
+    after = wifi_counters(mac)
+    elapsed = monotonic() - start
+    if not after or neighbor() != mac or any(new < old for old, new in zip(before, after, strict=True)):
+        return None
+    rx, tx = ((new - old) * 8 / elapsed / 1_000_000 for old, new in zip(before, after, strict=True))
+    return {"rx_mbps": rx, "tx_mbps": tx}
+
+
+DIAGNOSTIC_PAGE = """<!doctype html>
+<html lang="it"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diagnostica di rete · AIRbridge</title>
+<link rel="icon" href="/status-assets/asiair-favicon.png">
+<style>
+:root{color-scheme:dark;font:16px system-ui,sans-serif;background:#090f16;color:#edf5fa}
+body{max-width:48rem;margin:auto;padding:2rem 1rem}
+h1{margin:.65rem 0}h2{font-size:1.04rem;margin:0 0 .6rem}
+a{color:#77e9c7}p,dt{color:#a9bac9}
+button{font:inherit;background:#77e9c7;color:#091613;font-weight:650;border:0;border-radius:.5rem;padding:.65rem 1rem;cursor:pointer}
+button:disabled{opacity:.55;cursor:progress}
+section{padding:1rem;margin-top:1rem;background:#111c27;border:1px solid #253544;border-radius:.8rem}
+dl{margin:0}dl div{display:flex;justify-content:space-between;gap:1rem;padding:.35rem 0}
+dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+.detail{font-size:.87rem;margin:.75rem 0 0}
+</style></head><body>
+<a href="/">Torna ad AIRbridge</a>
+<h1>Diagnostica di rete</h1>
+<p>Il test LAN trasferisce 4 MiB per direzione. La verifica verso l’ASIAIR usa solo ping.</p>
+<button id="start" type="button">Avvia test</button>
+<p id="status" role="status"></p>
+<section><h2>Browser ↔ Raspberry</h2><dl>
+<div><dt>Latenza HTTP mediana</dt><dd id="lan">—</dd></div>
+<div><dt>Download verso il browser</dt><dd id="download">—</dd></div>
+<div><dt>Upload verso il Raspberry</dt><dd id="upload">—</dd></div>
+</dl></section>
+<section><h2>Raspberry ↔ ASIAIR</h2><dl>
+<div><dt>Latenza mediana / massima</dt><dd id="wifi">—</dd></div>
+<div><dt>Perdita di pacchetti</dt><dd id="loss">—</dd></div>
+<div><dt>Traffico Wi-Fi RX / TX dal Raspberry</dt><dd id="traffic">—</dd></div>
+</dl><p class="detail">Traffico effettivo in 2 secondi, senza generare trasferimenti. Se l’ASIAIR passa da un ripetitore, il valore può includere altri client del ripetitore.</p></section>
+<section><h2>Ritardo del relay TCP</h2><dl>
+<div><dt>Incremento RTT stimato</dt><dd id="relay">—</dd></div>
+</dl><p class="detail">Confronto sul Raspberry con e senza il relay TCP usato da AIRbridge. La misura in loopback esclude rete LAN, Wi-Fi e tempi di risposta dell’ASIAIR.</p></section>
+<script>
+const button = document.querySelector('#start');
+const show = (id, value) => { document.getElementById(id).textContent = value; };
+const fmt = (value, digits) => new Intl.NumberFormat('it', {maximumFractionDigits: digits}).format(value);
+async function request(path, options = {}) {
+    const response = await fetch('/diagnostics/' + path, {
+        cache: 'no-store', signal: AbortSignal.timeout(25000), ...options,
+        headers: {'X-AIRbridge-Diagnostic': '1'},
+    });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    return response;
+}
+async function timed(path, options) {
+    const start = performance.now();
+    const response = await request(path, options);
+    const length = (await response.arrayBuffer()).byteLength;
+    return {length, ms: Math.max(performance.now() - start, .01)};
+}
+button.addEventListener('click', async () => {
+    button.disabled = true;
+    ['lan', 'download', 'upload', 'wifi', 'loss', 'traffic', 'relay'].forEach(id => show(id, '—'));
+    let failed = false;
+    show('status', 'Misuro la connessione LAN…');
+    try {
+        await timed('ping');
+        const samples = [];
+        for (let i = 0; i < 7; i++) samples.push((await timed('ping')).ms);
+        samples.sort((a, b) => a - b);
+        show('lan', fmt(samples[3], 2) + ' ms');
+        const download = await timed('download');
+        show('download', fmt(download.length * 8 / download.ms / 1000, 1) + ' Mbit/s');
+        const body = new Uint8Array(download.length);
+        const upload = await timed('upload', {method: 'POST', body});
+        show('upload', fmt(body.byteLength * 8 / upload.ms / 1000, 1) + ' Mbit/s');
+    } catch { failed = true; }
+    show('status', 'Misuro il percorso verso ASIAIR e il relay…');
+    try {
+        const {wifi, traffic, relay_ms} = await (await request('links')).json();
+        if (wifi) {
+            show('loss', fmt((1 - wifi.received / wifi.sent) * 100, 1) + ' %');
+            show('wifi', !wifi.received ? 'Nessuna risposta' : wifi.median_ms === null ? 'Misura non disponibile'
+                : fmt(wifi.median_ms, 2) + ' / ' + fmt(wifi.max_ms, 2) + ' ms');
+        } else {
+            show('wifi', 'Misura non disponibile');
+            show('loss', 'Misura non disponibile');
+        }
+        show('traffic', traffic ? fmt(traffic.rx_mbps, 2) + ' / ' + fmt(traffic.tx_mbps, 2) + ' Mbit/s' : 'Misura non disponibile');
+        show('relay', relay_ms === null ? 'Misura non disponibile' : fmt(relay_ms, 3) + ' ms');
+    } catch { failed = true; }
+    show('status', failed ? 'Alcune misure non sono riuscite. Puoi ripetere il test.' : 'Test completato.');
+    button.disabled = false;
+});
+</script></body></html>""".encode()
 
 if __package__:
     from .update_source import STATE_FILE, valid_revision
@@ -431,19 +645,94 @@ dt,.address{{color:var(--muted)}}dd{{margin:0;text-align:right;font-variant-nume
 <section><h2>Rete e sistema</h2><dl>{render_rows(network)}</dl></section>
 </div>
 <section><h2>Dispositivi connessi all’hotspot</h2>{station_list}</section>
+<section><h2>Diagnostica di rete</h2><a class="cockpit-link" href="/diagnostics">Apri diagnostica</a></section>
 {render_updates(updates or {}, update_admin_url)}
 </main></body></html>""".encode()
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lan-ip", required=True)
-    parser.add_argument("--wifi-ip", required=True)
-    parser.add_argument("--device-ip", required=True)
-    args = parser.parse_args()
+def make_status_handler(args: argparse.Namespace) -> type[BaseHTTPRequestHandler]:
+    diagnostic_lock = Lock()
 
     class StatusHandler(BaseHTTPRequestHandler):
+        timeout = 8
+
+        def authorize_diagnostic(self) -> bool:
+            host = f"{args.lan_ip}:{self.server.server_port}"
+            if (
+                self.headers.get("Host") != host
+                or self.headers.get("Origin", f"http://{host}") != f"http://{host}"
+                or self.headers.get("X-AIRbridge-Diagnostic") != "1"
+            ):
+                self.send_error(403)
+                return False
+            return True
+
+        def do_POST(self) -> None:
+            if self.path != "/diagnostics/upload":
+                self.send_error(404)
+                return
+            if not self.authorize_diagnostic():
+                return
+            if self.headers.get("Transfer-Encoding") or self.headers.get_all("Content-Length") != [str(DIAGNOSTIC_SIZE)]:
+                self.send_error(400)
+                return
+            if not diagnostic_lock.acquire(blocking=False):
+                self.send_error(429)
+                return
+            try:
+                remaining = DIAGNOSTIC_SIZE
+                deadline = monotonic() + 15
+                while remaining:
+                    time_left = deadline - monotonic()
+                    if time_left <= 0:
+                        self.send_error(408)
+                        return
+                    self.connection.settimeout(min(self.timeout, time_left))
+                    chunk = self.rfile.read1(min(remaining, 64 * 1024))
+                    if not chunk:
+                        self.send_error(400)
+                        return
+                    remaining -= len(chunk)
+                self.send_payload(b"", "application/octet-stream", "no-store")
+            except OSError:
+                return
+            finally:
+                diagnostic_lock.release()
+
+        def get_diagnostic(self) -> None:
+            if self.path == "/diagnostics":
+                self.send_payload(DIAGNOSTIC_PAGE, "text/html; charset=utf-8", "no-store")
+                return
+            if not self.authorize_diagnostic():
+                return
+            if self.path == "/diagnostics/ping":
+                self.send_payload(b"", "application/octet-stream", "no-store")
+                return
+            if self.path not in {"/diagnostics/download", "/diagnostics/links"}:
+                self.send_error(404)
+                return
+            if not diagnostic_lock.acquire(blocking=False):
+                self.send_error(429)
+                return
+            try:
+                if self.path == "/diagnostics/download":
+                    self.send_payload(DIAGNOSTIC_DATA, "application/octet-stream", "no-store")
+                else:
+                    payload = {
+                        "wifi": wifi_latency(args.device_ip),
+                        "traffic": wifi_traffic(args.device_ip),
+                        "relay_ms": relay_latency(),
+                    }
+                    self.send_payload(json.dumps(payload).encode(), "application/json", "no-store")
+            except OSError:
+                return
+            finally:
+                diagnostic_lock.release()
+
         def do_GET(self) -> None:
+            if self.path == "/diagnostics" or self.path.startswith("/diagnostics/"):
+                self.get_diagnostic()
+                return
             asset_type = STATUS_ASSETS.get(self.path)
             if asset_type:
                 asset = Path(__file__).with_name("status_assets") / self.path.rsplit("/", 1)[-1]
@@ -489,7 +778,16 @@ def main() -> None:
         def log_message(self, format: str, *args: object) -> None:
             pass
 
-    with ThreadingHTTPServer((args.lan_ip, 8080), StatusHandler) as server:
+    return StatusHandler
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--lan-ip", required=True)
+    parser.add_argument("--wifi-ip", required=True)
+    parser.add_argument("--device-ip", required=True)
+    args = parser.parse_args()
+    with ThreadingHTTPServer((args.lan_ip, 8080), make_status_handler(args)) as server:
         server.serve_forever()
 
 
