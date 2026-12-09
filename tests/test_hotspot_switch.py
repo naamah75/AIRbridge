@@ -48,6 +48,7 @@ class HotspotSwitchTests(unittest.TestCase):
                             command.return_value.returncode = 0
                             cases = [
                                 ("GET", "/wifi", None, host, 200 if allowed else 403),
+                                ("GET", "/wifi?lang=it", None, host, 200 if allowed else 403),
                                 ("GET", "/wifi", None, {"Host": "external.test"}, 403),
                                 ("GET", "/", None, host, 401),
                                 ("POST", "/system", None, {**host, "Origin": origin}, 401),
@@ -65,7 +66,11 @@ class HotspotSwitchTests(unittest.TestCase):
                                         if expected == 303:
                                             self.assertEqual(response.getheader("Location"), "/wifi?salvato")
                                             self.assertEqual(response.getheader("Content-Length"), "0")
-                                        response.read()
+                                        page = response.read()
+                                        if expected == 200:
+                                            language = "it" if "lang=it" in path else "en"
+                                            self.assertEqual(response.getheader("Content-Language"), language)
+                                            self.assertIn(("Impostazioni Wi-Fi" if language == "it" else "Wi-Fi settings").encode(), page)
                                 finally:
                                     connection.close()
                             self.assertEqual(command.call_count, int(allowed))

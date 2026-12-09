@@ -183,7 +183,7 @@ dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
 <script>
 const button = document.querySelector('#start');
 const show = (id, value) => { document.getElementById(id).textContent = value; };
-const fmt = (value, digits) => new Intl.NumberFormat('it', {maximumFractionDigits: digits}).format(value);
+const fmt = (value, digits) => new Intl.NumberFormat(document.documentElement.lang, {maximumFractionDigits: digits}).format(value);
 async function request(path, options = {}) {
     const response = await fetch('/diagnostics/' + path, {
         cache: 'no-store', signal: AbortSignal.timeout(25000), ...options,
@@ -251,6 +251,25 @@ except ModuleNotFoundError:
 
     def hotspot_name(interface: str) -> str:
         return "Wi-Fi integrato"
+
+try:
+    if __package__:
+        from .web_locale import language_for, language_links, translate, translate_diagnostics
+    else:
+        from web_locale import language_for, language_links, translate, translate_diagnostics
+except ModuleNotFoundError:
+    # A legacy in-place updater may replace this file before installing the translations.
+    def language_for(headers, path: str) -> tuple[str, None]:
+        return "it", None
+
+    def language_links(path: str, language: str) -> str:
+        return ""
+
+    def translate(text: str, language: str) -> str:
+        return text
+
+    def translate_diagnostics(page: str, language: str) -> str:
+        return page
 
 
 class WifiClient(NamedTuple):
@@ -466,6 +485,7 @@ def wifi_clients(
     stations: str | None, neighbors: str | None, device_ip: str, *,
     vendors: dict[str, str] | None = None, labels: dict[str, str] | None = None,
     web_relays: dict[str, ClientWebRelay] | None = None,
+    language: str = "it",
 ) -> list[WifiClient] | None:
     if stations is None:
         return None
@@ -491,14 +511,14 @@ def wifi_clients(
         elif address == device_ip:
             name = "ASIAIR"
         else:
-            vendor = vendor_for_mac(mac, vendors or {}) or "Dispositivo Wi-Fi"
+            vendor = vendor_for_mac(mac, vendors or {}) or translate("Dispositivo Wi-Fi", language)
             name = f"{vendor} …{mac[-5:]}"
         fields = dict(re.findall(r"^[ \t]+([^:\r\n]+):[ \t]*([^\r\n]*)", details, re.M))
         signal = station_number(fields, "signal")
         if signal is None or signal >= 0:
             signal = station_number(fields, "signal avg")
         clients.append(WifiClient(
-            name, address or "IP non rilevato", signal if signal is not None and signal < 0 else None,
+            name, address or translate("IP non rilevato", language), signal if signal is not None and signal < 0 else None,
             rx_bytes=station_number(fields, "rx bytes"),
             tx_bytes=station_number(fields, "tx bytes"),
             rx_packets=station_number(fields, "rx packets"),
@@ -541,11 +561,12 @@ def read_status(lan_ip: str, wifi_ip: str, device_ip: str, interface: str = "wla
     return rows
 
 
-def render_rows(rows: list[tuple[str, str]], *, indicators: bool = False) -> str:
+def render_rows(rows: list[tuple[str, str]], *, indicators: bool = False, language: str = "it") -> str:
     parts = []
     for label, value in rows:
         led = f'<span class="led {STATUS_COLORS.get(value, "neutral")}" aria-hidden="true"></span>' if indicators else ""
-        parts.append(f"<div><dt>{html.escape(label)}</dt><dd>{led}{html.escape(value)}</dd></div>")
+        text = value.replace(" g ", " d ", 1) if label == "Raspberry acceso da" and language == "en" else translate(value, language)
+        parts.append(f"<div><dt>{html.escape(translate(label, language))}</dt><dd>{led}{html.escape(text)}</dd></div>")
     return "".join(parts)
 
 
@@ -557,25 +578,25 @@ def read_updates() -> dict:
     return state if isinstance(state, dict) else {}
 
 
-def render_updates(state: dict, admin_url: str | None = None) -> str:
+def render_updates(state: dict, admin_url: str | None = None, language: str = "it") -> str:
     installed = valid_revision(str(state.get("installed_revision")))
     base = valid_revision(str(state.get("base_revision")))
     latest = valid_revision(str(state.get("latest_revision")))
     pending = state.get("pending_packages")
     if installed is None and base:
-        airbridge = f"Versione locale · base GitHub {base[:7]}"
+        airbridge = translate("Versione locale · base GitHub {revision}", language).format(revision=base[:7])
         if latest and latest != base:
-            airbridge += f" · GitHub ora a {latest[:7]}"
+            airbridge += " · " + translate("GitHub ora a {revision}", language).format(revision=latest[:7])
         elif latest is None:
-            airbridge += " · controllo GitHub non disponibile"
+            airbridge += " · " + translate("controllo GitHub non disponibile", language)
     elif latest is None:
         airbridge = "Controllo GitHub non disponibile" if state else "In attesa del primo controllo"
     elif installed is None:
-        airbridge = f"GitHub {latest[:7]} · versione installata non registrata"
+        airbridge = translate("GitHub {revision} · versione installata non registrata", language).format(revision=latest[:7])
     elif installed == latest:
-        airbridge = f"Aggiornato · {installed[:7]}"
+        airbridge = translate("Aggiornato · {revision}", language).format(revision=installed[:7])
     else:
-        airbridge = f"Aggiornamento disponibile · {installed[:7]} → {latest[:7]}"
+        airbridge = translate("Aggiornamento disponibile · {installed} → {latest}", language).format(installed=installed[:7], latest=latest[:7])
     if type(pending) is not int or pending < 0:
         system = "Controllo APT non disponibile" if state else "In attesa del primo controllo"
     elif pending == 0:
@@ -583,7 +604,7 @@ def render_updates(state: dict, admin_url: str | None = None) -> str:
     elif pending == 1:
         system = "1 pacchetto aggiornabile"
     else:
-        system = f"{pending} pacchetti aggiornabili"
+        system = translate("{count} pacchetti aggiornabili", language).format(count=pending)
     rows = [("AIRbridge", airbridge), ("Sistema operativo", system)]
     checked_at = state.get("checked_at")
     if isinstance(checked_at, str):
@@ -594,10 +615,10 @@ def render_updates(state: dict, admin_url: str | None = None) -> str:
         else:
             rows.append(("Ultimo controllo", stamp.strftime("%Y-%m-%d %H:%M UTC")))
     action = (
-        f'<a class="cockpit-link" href="{html.escape(admin_url, quote=True)}">Gestisci aggiornamenti</a>'
+        f'<a class="cockpit-link" href="{html.escape(admin_url, quote=True)}">{translate("Gestisci aggiornamenti", language)}</a>'
         if admin_url else ""
     )
-    return f"<section><h2>Aggiornamenti</h2><dl>{render_rows(rows)}</dl>{action}</section>"
+    return f'<section><h2>{translate("Aggiornamenti", language)}</h2><dl>{render_rows(rows, language=language)}</dl>{action}</section>'
 
 
 def render_signal(signal: int | None) -> str:
@@ -611,49 +632,55 @@ def render_signal(signal: int | None) -> str:
     return f'<span class="signal level-{strength}"><span class="bars" aria-hidden="true">{bars}</span>{signal} dBm</span>'
 
 
-def format_bytes(total: int) -> str:
+def format_bytes(total: int, language: str = "it") -> str:
     for scale, unit in ((1024 ** 3, "GiB"), (1024 ** 2, "MiB"), (1024, "KiB")):
         if total >= scale:
-            return f"{total / scale:.1f}".replace(".", ",") + f" {unit}"
+            value = f"{total / scale:.1f}"
+            return (value.replace(".", ",") if language == "it" else value) + f" {unit}"
     return f"{total} B"
 
 
-def render_client_metrics(client: WifiClient) -> str:
+def render_client_metrics(client: WifiClient, language: str = "it") -> str:
     rows = []
     for direction, label, total, packets, bitrate in (
         ("RX", "Ricezione del Raspberry", client.rx_bytes, client.rx_packets, client.rx_bitrate),
         ("TX", "Trasmissione del Raspberry", client.tx_bytes, client.tx_packets, client.tx_bitrate),
     ):
         traffic = " · ".join(value for value in (
-            format_bytes(total) if total is not None else None,
-            f"{packets:,}".replace(",", " ") + " pacchetti" if packets is not None else None,
+            format_bytes(total, language) if total is not None else None,
+            f"{packets:,}".replace(",", " " if language == "it" else ",") + " " + translate("pacchetti", language)
+            if packets is not None else None,
         ) if value is not None)
+        if bitrate and language == "en":
+            bitrate = bitrate.replace(",", ".")
         if traffic or bitrate:
             rows.append(
-                f'<tr><th scope="row"><abbr title="{label}">{direction}</abbr></th>'
+                f'<tr><th scope="row"><abbr title="{translate(label, language)}">{direction}</abbr></th>'
                 f"<td>{traffic or '—'}</td><td>{bitrate or '—'}</td></tr>"
             )
     return (
-        f'<table class="metrics" aria-label="Statistiche Wi-Fi">'
-        f'<thead><tr><th></th><th scope="col">Traffico totale</th><th scope="col">Velocità link</th></tr></thead>'
+        f'<table class="metrics" aria-label="{translate("Statistiche Wi-Fi", language)}">'
+        f'<thead><tr><th></th><th scope="col">{translate("Traffico totale", language)}</th>'
+        f'<th scope="col">{translate("Velocità link", language)}</th></tr></thead>'
         f'<tbody>{"".join(rows)}</tbody></table>' if rows else ""
     )
 
 
-def render_client(client: WifiClient, lan_ip: str | None) -> str:
+def render_client(client: WifiClient, lan_ip: str | None, language: str = "it") -> str:
     link = (
-        f'<a class="cockpit-link" href="http://{html.escape(lan_ip, quote=True)}:{client.web_port}/">Apri gestione</a>'
+        f'<a class="cockpit-link" href="http://{html.escape(lan_ip, quote=True)}:{client.web_port}/">{translate("Apri gestione", language)}</a>'
         if lan_ip and client.web_port else ""
     )
     return (
         f'<li><div><strong>{html.escape(client.name)}</strong><span class="address">{html.escape(client.address)}</span>'
-        f"{link}</div>{render_client_metrics(client)}{render_signal(client.signal_dbm)}</li>"
+        f"{link}</div>{render_client_metrics(client, language)}{render_signal(client.signal_dbm)}</li>"
     )
 
 
-def render_usage(label: str, percent: float | None, detail: str = "") -> str:
+def render_usage(label: str, percent: float | None, detail: str = "", *, language: str = "it") -> str:
+    label = translate(label, language)
     if percent is None:
-        return f'<div><dt>{label}</dt><dd>Non disponibile</dd></div>'
+        return f'<div><dt>{label}</dt><dd>{translate("Non disponibile", language)}</dd></div>'
     return (
         f'<div><dt>{label}</dt><dd class="resource-value">'
         f'<span>{percent:.0f}%{detail}</span>'
@@ -669,30 +696,31 @@ def render_page(
     lan_ip: str | None = None,
     usage: SystemUsage = SystemUsage(None, None),
     wifi_settings_url: str | None = None,
+    language: str = "it",
 ) -> bytes:
     services = [row for row in rows if row[0] in SERVICE_UNITS or row[0] == NETWORK_STATE]
     network = [row for row in rows if row[0] not in SERVICE_UNITS and row[0] != NETWORK_STATE]
-    memory_row = render_usage("Memoria RAM", None)
+    memory_row = render_usage("Memoria RAM", None, language=language)
     if usage.memory is not None:
         used, total = usage.memory
-        memory_row = render_usage("Memoria RAM", used * 100 / total, f" · {used / 1024:.0f} / {total / 1024:.0f} MiB")
+        memory_row = render_usage("Memoria RAM", used * 100 / total, f" · {used / 1024:.0f} / {total / 1024:.0f} MiB", language=language)
     if clients is None:
-        station_list = '<p class="empty">Stato delle associazioni non disponibile.</p>'
+        station_list = f'<p class="empty">{translate("Stato delle associazioni non disponibile.", language)}</p>'
     elif clients:
-        stations = "".join(render_client(client, lan_ip) for client in clients)
+        stations = "".join(render_client(client, lan_ip, language) for client in clients)
         station_list = f'<ul class="clients">{stations}</ul>'
     else:
-        station_list = '<p class="empty">Nessun dispositivo associato.</p>'
+        station_list = f'<p class="empty">{translate("Nessun dispositivo associato.", language)}</p>'
     cockpit_link = (
-        f'<a class="cockpit-link" href="{html.escape(cockpit_url, quote=True)}">Apri AIRcockpit</a>'
+        f'<a class="cockpit-link" href="{html.escape(cockpit_url, quote=True)}">{translate("Apri AIRcockpit", language)}</a>'
         if cockpit_url else ""
     )
     settings_link = (
-        f'<a class="cockpit-link" href="{html.escape(wifi_settings_url, quote=True)}">Impostazioni Wi-Fi</a>'
+        f'<a class="cockpit-link" href="{html.escape(wifi_settings_url, quote=True)}">{translate("Impostazioni Wi-Fi", language)}</a>'
         if wifi_settings_url else ""
     )
     return f"""<!doctype html>
-<html lang="it"><head><meta charset="utf-8">
+<html lang="{language}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="15">
 <title>AIRbridge</title>
@@ -705,6 +733,7 @@ header{{position:relative;isolation:isolate;overflow:hidden;display:flex;flex-di
 header::before{{content:"";position:absolute;inset:0 0 0 auto;z-index:-1;width:min(100%,36rem);background:linear-gradient(90deg,#0b141e 37%,transparent 72%),url("/status-assets/asiair-background.jpg") right 47% / auto 116% no-repeat;opacity:.86}}
 h1{{font-size:clamp(2.4rem,8vw,4rem);line-height:1;letter-spacing:-.055em;margin:0;color:var(--accent)}}
 header p,.empty{{margin:0;color:var(--muted)}}header p{{font-size:.83rem}}
+.language{{font-size:.82rem}}.language a{{color:var(--accent)}}.language [aria-current]{{font-weight:700}}
 .cockpit-link{{background:#0b141e;color:var(--accent);border:1px solid var(--line);border-radius:.5rem;padding:.38rem .65rem;font-size:.83rem;text-decoration:none}}
 .cockpit-link:hover,.cockpit-link:focus-visible{{border-color:var(--accent)}}
 section .cockpit-link{{display:inline-block;margin-top:.4rem}}
@@ -731,14 +760,14 @@ dt,.address{{color:var(--muted)}}dd{{margin:0;text-align:right;font-variant-nume
 .lit{{background:var(--accent)}}.level-1 .lit{{background:#ff8c90}}.level-2 .lit{{background:#ffcd77}}
 @media(max-width:640px){{.panels{{grid-template-columns:1fr}}header::before{{opacity:.64}}header p{{max-inline-size:66%;font-size:.76rem}}}}
 </style></head><body><main>
-<header><h1>AIRbridge</h1><p>Aggiornato alle {html.escape(observed_at)} UTC</p>{cockpit_link}</header>
+<header><h1>AIRbridge</h1><p>{translate("Aggiornato alle", language)} {html.escape(observed_at)} UTC</p>{cockpit_link}{language_links("/", language)}</header>
 <div class="panels">
-<section><h2>Stato dei servizi</h2><dl>{render_rows(services, indicators=True)}</dl></section>
-<section><h2>Rete e sistema</h2><dl>{render_rows(network)}{render_usage("CPU · media 10 s", usage.cpu_percent)}{memory_row}</dl>{settings_link}</section>
+<section><h2>{translate("Stato dei servizi", language)}</h2><dl>{render_rows(services, indicators=True, language=language)}</dl></section>
+<section><h2>{translate("Rete e sistema", language)}</h2><dl>{render_rows(network, language=language)}{render_usage("CPU · media 10 s", usage.cpu_percent, language=language)}{memory_row}</dl>{settings_link}</section>
 </div>
-<section><h2>Dispositivi connessi all’hotspot</h2>{station_list}</section>
-<section><h2>Diagnostica di rete</h2><a class="cockpit-link" href="/diagnostics">Apri diagnostica</a></section>
-{render_updates(updates or {}, update_admin_url)}
+<section><h2>{translate("Dispositivi connessi all’hotspot", language)}</h2>{station_list}</section>
+<section><h2>{translate("Diagnostica di rete", language)}</h2><a class="cockpit-link" href="/diagnostics">{translate("Apri diagnostica", language)}</a></section>
+{render_updates(updates or {}, update_admin_url, language)}
 </main></body></html>""".encode()
 
 
@@ -792,9 +821,6 @@ def make_status_handler(args: argparse.Namespace, cpu: CpuUsage | None = None) -
                 diagnostic_lock.release()
 
         def get_diagnostic(self) -> None:
-            if self.path == "/diagnostics":
-                self.send_payload(DIAGNOSTIC_PAGE, "text/html; charset=utf-8", "no-store")
-                return
             if not self.authorize_diagnostic():
                 return
             if self.path == "/diagnostics/ping":
@@ -823,7 +849,15 @@ def make_status_handler(args: argparse.Namespace, cpu: CpuUsage | None = None) -
                 diagnostic_lock.release()
 
         def do_GET(self) -> None:
-            if self.path == "/diagnostics" or self.path.startswith("/diagnostics/"):
+            path = self.path.partition("?")[0]
+            if path == "/diagnostics":
+                language, cookie = language_for(self.headers, self.path)
+                self.send_payload(
+                    translate_diagnostics(DIAGNOSTIC_PAGE.decode(), language).encode(),
+                    "text/html; charset=utf-8", "no-store", language, cookie,
+                )
+                return
+            if self.path.startswith("/diagnostics/"):
                 self.get_diagnostic()
                 return
             asset_type = STATUS_ASSETS.get(self.path)
@@ -836,10 +870,11 @@ def make_status_handler(args: argparse.Namespace, cpu: CpuUsage | None = None) -
                     return
                 self.send_payload(payload, asset_type, "no-cache")
                 return
-            if self.path != "/":
+            if path != "/":
                 self.send_error(404)
                 return
             stamp = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
+            language, cookie = language_for(self.headers, self.path)
             interface = hotspot_interface()
             clients = wifi_clients(
                 command("iw", "dev", interface, "station", "dump", require_success=True),
@@ -848,6 +883,7 @@ def make_status_handler(args: argparse.Namespace, cpu: CpuUsage | None = None) -
                 vendors=read_vendor_registry(),
                 labels=read_client_labels(),
                 web_relays=read_client_web_relays(),
+                language=language,
             )
             admin_url = (
                 f"https://{args.lan_ip}:8443/"
@@ -864,14 +900,22 @@ def make_status_handler(args: argparse.Namespace, cpu: CpuUsage | None = None) -
                     admin_url + "wifi"
                     if admin_url and Path("/usr/local/lib/airbridge/hotspot_switch.py").is_file() else None
                 ),
+                language=language,
             )
-            self.send_payload(payload, "text/html; charset=utf-8", "no-store")
+            self.send_payload(payload, "text/html; charset=utf-8", "no-store", language, cookie)
 
-        def send_payload(self, payload: bytes, content_type: str, cache_control: str) -> None:
+        def send_payload(
+            self, payload: bytes, content_type: str, cache_control: str,
+            language: str | None = None, cookie: str | None = None,
+        ) -> None:
             self.send_response(200)
             self.send_header("Content-Type", content_type)
             self.send_header("Cache-Control", cache_control)
             self.send_header("Content-Length", str(len(payload)))
+            if language:
+                self.send_header("Content-Language", language)
+            if cookie:
+                self.send_header("Set-Cookie", cookie)
             self.end_headers()
             self.wfile.write(payload)
 

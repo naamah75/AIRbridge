@@ -19,7 +19,7 @@ device_ip=192.168.77.10
 systemctl is-active --quiet airbridge-dhcp.service
 install -d -m 0755 /usr/local/lib/airbridge
 install -m 0644 "$source_dir/airbridge/discovery.py" "$source_dir/airbridge/status_web.py" /usr/local/lib/airbridge/
-install -m 0644 "$source_dir/airbridge/wifi_config.py" /usr/local/lib/airbridge/
+install -m 0644 "$source_dir/airbridge/wifi_config.py" "$source_dir/airbridge/web_locale.py" /usr/local/lib/airbridge/
 install -m 0644 "$source_dir/airbridge/update_check.py" "$source_dir/airbridge/update_source.py" /usr/local/lib/airbridge/
 if git -C "$source_dir" diff --quiet HEAD -- && revision=$(git -C "$source_dir" rev-parse --verify HEAD 2>/dev/null); then
     printf '%s\n' "$revision" > /usr/local/lib/airbridge/revision

@@ -119,6 +119,17 @@ class StatusPageTests(unittest.TestCase):
         page = render_page([], "", update_admin_url=admin_url, wifi_settings_url=admin_url + "wifi").decode()
         self.assertIn('href="https://127.0.0.1:8443/wifi">Impostazioni Wi-Fi', page)
 
+    def test_english_status_keeps_indicators_and_localizes_update_counts(self):
+        page = render_page(
+            [("DHCP", "Attivo"), ("Radio hotspot", "Adattatore USB · RTL88x2bu")], "",
+            updates={"pending_packages": 7}, language="en",
+        ).decode()
+        self.assertIn('<html lang="en">', page)
+        self.assertIn('class="led green" aria-hidden="true"></span>Active', page)
+        self.assertIn("USB adapter · RTL88x2bu", page)
+        self.assertIn("7 package updates available", page)
+        self.assertIn('href="/?lang=it"', page)
+
     def test_signal_bars_and_leds_keep_numeric_and_text_status(self):
         page = render_page(
             [("DHCP", "Attivo"), ("Stato di rete ASIAIR", "Non raggiunto via ARP")],

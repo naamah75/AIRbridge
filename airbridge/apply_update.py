@@ -23,6 +23,7 @@ FILES = (
     "discovery.py", "status_web.py", "update_check.py",
     "status_assets/asiair-background.jpg", "status_assets/asiair-favicon.png",
 )
+OPTIONAL_FILES = ("web_locale.py",)
 GATEWAY_UNITS = ("airbridge-status.service", "airbridge-discovery.service")
 ARCHIVE_LIMIT = 8 * 1024 * 1024
 
@@ -52,8 +53,13 @@ def fetch_bundle(revision: str) -> dict[str, bytes]:
         raise ValueError("Archivio AIRbridge decompresso troppo grande")
     bundle = {}
     with tarfile.open(fileobj=io.BytesIO(expanded), mode="r:") as archive:
-        for name in FILES:
-            member = archive.getmember(f"AIRbridge-{revision}/airbridge/{name}")
+        for name in (*FILES, *OPTIONAL_FILES):
+            try:
+                member = archive.getmember(f"AIRbridge-{revision}/airbridge/{name}")
+            except KeyError:
+                if name in OPTIONAL_FILES:
+                    continue
+                raise
             if not member.isfile() or not 0 < member.size <= ARCHIVE_LIMIT:
                 raise ValueError(f"File AIRbridge non valido: {name}")
             with archive.extractfile(member) as file:
@@ -70,7 +76,7 @@ def update_airbridge() -> str:
     if current == target:
         return "AIRbridge è già aggiornato."
     bundle = fetch_bundle(target)
-    paths = {name: ROOT / name for name in FILES}
+    paths = {name: ROOT / name for name in bundle}
     previous = {name: path.read_bytes() if path.exists() else None for name, path in paths.items()}
     changed = []
     try:

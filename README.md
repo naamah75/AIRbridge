@@ -78,7 +78,7 @@ Run these commands from a clean checkout to update the gateway software and reco
 ~~~sh
 git pull --ff-only
 sudo apt install iw ieee-data avahi-utils
-sudo install -m 0644 airbridge/discovery.py airbridge/status_web.py airbridge/update_check.py airbridge/update_source.py /usr/local/lib/airbridge/
+sudo install -m 0644 airbridge/discovery.py airbridge/status_web.py airbridge/update_check.py airbridge/update_source.py airbridge/wifi_config.py airbridge/web_locale.py /usr/local/lib/airbridge/
 sudo install -d -m 0755 /usr/local/lib/airbridge/status_assets
 sudo install -m 0644 airbridge/status_assets/asiair-background.jpg airbridge/status_assets/asiair-favicon.png /usr/local/lib/airbridge/status_assets/
 git rev-parse HEAD | sudo tee /usr/local/lib/airbridge/revision >/dev/null
@@ -89,21 +89,23 @@ sudo systemctl start --no-block airbridge-update-check.service
 sudo systemctl restart airbridge-status.service airbridge-discovery.service
 ~~~
 
-The **Aggiornamenti** panel compares the installed AIRbridge commit with GitHub `main` and counts the packages that APT would upgrade. A systemd timer requests a refresh of the APT indexes and runs the checks every six hours. If the refresh fails, the package count uses the indexes already present. The installed commit is available after installing from a clean Git checkout.
+The **Updates** panel compares the installed AIRbridge commit with GitHub `main` and counts the packages that APT would upgrade. A systemd timer requests a refresh of the APT indexes and runs the checks every six hours. If the refresh fails, the package count uses the indexes already present. The installed commit is available after installing from a clean Git checkout.
 
-To enable installation on demand, run `sudo bash deploy/enable-update-admin.sh` on the Pi. Open **Gestisci aggiornamenti** from the status page, verify the local TLS certificate on first use and log in as `admin`. Retrieve the generated password locally with `sudo cat /etc/airbridge-update-admin/password`. Check the certificate fingerprint separately with `sudo openssl x509 -in /etc/airbridge-update-admin/cert.pem -noout -fingerprint -sha256`.
+To enable installation on demand, or to upgrade the HTTPS settings and update pages on an existing gateway, run `sudo bash deploy/enable-update-admin.sh` from the updated checkout. Open **Manage updates** from the status page, verify the local TLS certificate on first use and log in as `admin`. Retrieve the password locally with `sudo cat /etc/airbridge-update-admin/password`. Check the certificate fingerprint separately with `sudo openssl x509 -in /etc/airbridge-update-admin/cert.pem -noout -fingerprint -sha256`.
 
-The AIRbridge job replaces the gateway discovery program, status page, update checker and status assets from the public GitHub commit. Updating the privileged helper, installer, hotspot configuration or systemd units requires a separate installation. The system job runs a standard APT upgrade without removing packages or requesting a reboot. Both jobs run only after an administrator clicks the corresponding button.
+The AIRbridge job replaces the gateway discovery program, status page, update checker, language catalog and status assets from the public GitHub commit. Updating the HTTPS administration service, privileged helper, installer, hotspot configuration or systemd units requires a separate installation. The system job runs a standard APT upgrade without removing packages or requesting a reboot. Both jobs run only after an administrator clicks the corresponding button.
 
 ## Choosing the hotspot adapter
 
-Open **Impostazioni Wi-Fi** on the status page from the local network. This HTTPS page opens without a sign-in. Choose another adapter by its product name and apply the change. The hotspot keeps its SSID, passphrase and IP address. Clients will briefly disconnect during the change. On an existing gateway with HTTPS administration enabled, install this feature with `sudo bash deploy/enable-wifi-settings.sh`.
+Open **Wi-Fi settings** (**Impostazioni Wi-Fi** in Italian) on the status page from the local network. This HTTPS page opens without a sign-in. Choose another adapter by its product name and apply the change. The hotspot keeps its SSID, passphrase and IP address. Clients will briefly disconnect during the change. On an existing gateway with HTTPS administration enabled, install this feature with `sudo bash deploy/enable-wifi-settings.sh`.
 
 ## Network diagnostics
 
-The **Rete e sistema** section of the status page shows Raspberry Pi CPU utilization averaged over the last 10 seconds, as well as current used and total RAM. Values refresh every 15 seconds.
+The gateway status, diagnostics, Wi-Fi settings and update pages are available in English and Italian. AIRbridge uses your browser language on the first visit, with English as the fallback. Use **English** or **Italiano** to save your preference.
 
-Open **Diagnostica di rete** on the status page and select **Avvia test**. The browser measures HTTP round-trip latency and transfers 4 MiB each way to measure download and upload between the browser and the Pi. The Pi pings ASIAIR over its hotspot interface and reports round-trip latency, packet loss and observed Wi-Fi traffic when available. With a repeater, the Wi-Fi traffic sample can include other clients. A separate local comparison estimates the round-trip overhead of the TCP relay on the Pi.
+The **Network and system** section of the status page shows Raspberry Pi CPU utilization averaged over the last 10 seconds, as well as current used and total RAM. Values refresh every 15 seconds.
+
+Open **Network diagnostics** on the status page and select **Run test**. The browser measures HTTP round-trip latency and transfers 4 MiB each way to measure download and upload between the browser and the Pi. The Pi pings ASIAIR over its hotspot interface and reports round-trip latency, packet loss and observed Wi-Fi traffic when available. With a repeater, the Wi-Fi traffic sample can include other clients. A separate local comparison estimates the round-trip overhead of the TCP relay on the Pi.
 
 ## Opening a hotspot device from the LAN
 

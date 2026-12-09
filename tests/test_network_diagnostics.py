@@ -40,9 +40,21 @@ class NetworkDiagnosticTests(unittest.TestCase):
             client = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
             headers = {"X-AIRbridge-Diagnostic": "1"}
             try:
-                client.request("GET", "/diagnostics")
+                client.request("GET", "/diagnostics", headers={"Accept-Language": "it-IT,en;q=0.8"})
                 with client.getresponse() as response:
                     self.assertIn(b"Avvia test", response.read())
+                    self.assertEqual(response.getheader("Content-Language"), "it")
+                client.request("GET", "/diagnostics?lang=en", headers={"Accept-Language": "it"})
+                with client.getresponse() as response:
+                    page = response.read()
+                    self.assertIn(b'lang="en"', page)
+                    self.assertIn(b"Run test", page)
+                    self.assertIn(b"Testing the LAN connection", page)
+                    cookie = response.getheader("Set-Cookie").split(";")[0]
+                client.request("GET", "/diagnostics", headers={"Accept-Language": "it", "Cookie": cookie})
+                with client.getresponse() as response:
+                    self.assertEqual(response.getheader("Content-Language"), "en")
+                    response.read()
                 client.request("GET", "/diagnostics/download")
                 with client.getresponse() as response:
                     self.assertEqual(response.status, 403)
