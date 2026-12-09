@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from airbridge.status_web import (
     ClientWebRelay, CpuUsage, SystemUsage, WifiClient, aircockpit_url, configured_aircockpit_url,
-    discover_aircockpit, memory_usage, read_client_web_relays, render_page, vendor_for_mac, wifi_clients,
+    discover_aircockpit, memory_usage, read_client_web_relays, render_page, render_settings, vendor_for_mac, wifi_clients,
 )
 from airbridge.update_source import latest_revision
 from airbridge.update_admin import available_jobs
@@ -115,9 +115,11 @@ class StatusPageTests(unittest.TestCase):
 
     def test_wifi_link_requires_configured_settings_endpoint(self):
         admin_url = "https://127.0.0.1:8443/"
-        self.assertNotIn("Impostazioni Wi-Fi", render_page([], "", update_admin_url=admin_url).decode())
-        page = render_page([], "", update_admin_url=admin_url, wifi_settings_url=admin_url + "wifi").decode()
+        self.assertNotIn("Impostazioni Wi-Fi", render_settings("", None, None, "it").decode())
+        page = render_settings("Wi-Fi integrato", admin_url + "wifi", admin_url, "it").decode()
         self.assertIn('href="https://127.0.0.1:8443/wifi">Impostazioni Wi-Fi', page)
+        self.assertIn('href="/settings?lang=en"', page)
+        self.assertIn('href="https://127.0.0.1:8443/">Gestisci aggiornamenti', page)
 
     def test_english_status_keeps_indicators_and_localizes_update_counts(self):
         page = render_page(
@@ -128,7 +130,8 @@ class StatusPageTests(unittest.TestCase):
         self.assertIn('class="led green" aria-hidden="true"></span>Active', page)
         self.assertIn("USB adapter · RTL88x2bu", page)
         self.assertIn("7 package updates available", page)
-        self.assertIn('href="/?lang=it"', page)
+        self.assertIn('href="/settings">Settings', page)
+        self.assertNotIn("?lang=", page)
 
     def test_signal_bars_and_leds_keep_numeric_and_text_status(self):
         page = render_page(

@@ -93,6 +93,14 @@ EN = {
     "Impossibile leggere la configurazione dell’hotspot.": "Could not read the hotspot configuration.",
     "Apri diagnostica": "Open diagnostics",
     "Lingua": "Language",
+    "Impostazioni": "Settings",
+    "Lingua dell’interfaccia": "Interface language",
+    "La scelta viene salvata in questo browser.": "Your choice is saved in this browser.",
+    "Hotspot Wi-Fi": "Wi-Fi hotspot",
+    "Adattatore in uso": "Current adapter",
+    "Gestione della radio dal browser non attiva.": "Browser controls for the hotspot adapter are disabled.",
+    "La gestione degli aggiornamenti richiede l’accesso amministrativo.": "Managing updates requires administrator access.",
+    "Gestione degli aggiornamenti dal browser non attiva.": "Browser controls for updates are disabled.",
 }
 
 DIAGNOSTICS_EN = {
@@ -171,6 +179,4 @@ def language_links(path: str, language: str) -> str:
 def translate_diagnostics(page: str, language: str) -> str:
     if language == "en":
         page = DIAGNOSTIC_TEXT.sub(lambda match: DIAGNOSTICS_EN[match[0]], page)
-    return page.replace('<html lang="it">', f'<html lang="{language}">').replace(
-        "</style></head><body>", "</style></head><body>" + language_links("/diagnostics", language),
-    )
+    return page.replace('<html lang="it">', f'<html lang="{language}">')

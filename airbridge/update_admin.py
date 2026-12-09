@@ -15,11 +15,11 @@ from urllib.parse import parse_qs
 
 if __package__:
     from .update_source import STATE_FILE, valid_revision
-    from .web_locale import language_for, language_links, translate
+    from .web_locale import language_for, translate
     from .wifi_config import configured_interface, hotspot_adapters, hotspot_interface, hotspot_name, INTERFACE_NAME, LAN_INTERFACE_FILE
 else:
     from update_source import STATE_FILE, valid_revision
-    from web_locale import language_for, language_links, translate
+    from web_locale import language_for, translate
     from wifi_config import configured_interface, hotspot_adapters, hotspot_interface, hotspot_name, INTERFACE_NAME, LAN_INTERFACE_FILE
 
 
@@ -152,16 +152,15 @@ def make_admin_handler(
 
         def send_page(self, title: str, content: str, status: int = 200) -> None:
             language, cookie = language_for(self.headers, self.path)
-            path = "/wifi" if title == "Impostazioni Wi-Fi" else "/"
             body = (
                 f'<!doctype html><html lang="{language}"><meta charset="utf-8">'
                 '<meta name="viewport" content="width=device-width, initial-scale=1">'
                 f'<title>AIRbridge · {translate(title, language)}</title><style>body{{color-scheme:dark;'
                 'background:#111c27;color:#edf5fa;font:1rem system-ui;max-width:42rem;margin:3rem auto;padding:0 1rem}'
                 'button{padding:.75rem;cursor:pointer;margin:.3rem 0}a{color:#77e9c7}</style>'
-                f'<nav><a href="/wifi">{translate("Impostazioni Wi-Fi", language)}</a> · '
+                f'<nav><a href="http://{lan_ip}:8080/settings">{translate("Impostazioni", language)}</a> · '
+                f'<a href="/wifi">{translate("Impostazioni Wi-Fi", language)}</a> · '
                 f'<a href="/">{translate("Aggiornamenti", language)}</a></nav>'
-                f"{language_links(path, language)}"
                 f"{content}"
                 f'<p><a href="http://{lan_ip}:8080/">{translate("Torna alla pagina di stato", language)}</a></p></html>'
             ).encode()

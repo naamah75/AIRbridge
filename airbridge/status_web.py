@@ -688,6 +688,52 @@ def render_usage(label: str, percent: float | None, detail: str = "", *, languag
     )
 
 
+def render_settings(
+    adapter: str, wifi_settings_url: str | None, update_admin_url: str | None, language: str,
+) -> bytes:
+    def action(label: str, url: str) -> str:
+        return f'<a class="action" href="{html.escape(url, quote=True)}">{translate(label, language)}</a>'
+
+    locale_links = language_links("/settings", language)
+    language_panel = (
+        f'<section aria-labelledby="language"><h2 id="language">{translate("Lingua dell’interfaccia", language)}</h2>'
+        f'<p>{translate("La scelta viene salvata in questo browser.", language)}</p>{locale_links}</section>'
+        if locale_links else ""
+    )
+    wifi_action = (
+        action("Impostazioni Wi-Fi", wifi_settings_url) if wifi_settings_url
+        else f'<p>{translate("Gestione della radio dal browser non attiva.", language)}</p>'
+    )
+    update_panel = (
+        f'<p>{translate("La gestione degli aggiornamenti richiede l’accesso amministrativo.", language)}</p>'
+        + action("Gestisci aggiornamenti", update_admin_url) if update_admin_url
+        else f'<p>{translate("Gestione degli aggiornamenti dal browser non attiva.", language)}</p>'
+    )
+    return f"""<!doctype html>
+<html lang="{language}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{translate("Impostazioni", language)} · AIRbridge</title>
+<link rel="icon" href="/status-assets/asiair-favicon.png">
+<style>
+:root{{color-scheme:dark;font:16px system-ui,sans-serif;background:#090f16;color:#edf5fa;--line:#253544;--muted:#a9bac9;--accent:#77e9c7}}
+*{{box-sizing:border-box}}body{{margin:0;background:radial-gradient(ellipse at 18% 0%,#152c32 0,transparent 58%);min-height:100vh}}
+main{{max-width:48rem;margin:auto;padding:clamp(1rem,5vw,3rem) clamp(1rem,4vw,2rem)}}
+a{{color:var(--accent)}}h1{{margin:.7rem 0 1.4rem;font-size:clamp(1.8rem,6vw,2.7rem);line-height:1.12}}
+section{{background:#111c27;border:1px solid var(--line);border-radius:1rem;padding:1.15rem 1.25rem;margin-bottom:.9rem}}
+h2{{margin:0 0 .45rem;font-size:1.05rem}}p{{margin:0 0 .75rem;color:var(--muted)}}p:last-child{{margin-bottom:0}}
+.action,.language a{{display:inline-block;background:#0b141e;border:1px solid var(--line);border-radius:.5rem;padding:.45rem .7rem;text-decoration:none}}
+.action:hover,.action:focus-visible,.language a:hover,.language a:focus-visible{{border-color:var(--accent)}}
+.language [aria-current]{{background:var(--accent);border-color:var(--accent);color:#091613;font-weight:650}}
+</style></head><body><main>
+<a href="/">{translate("Torna alla pagina di stato", language)}</a>
+<h1>{translate("Impostazioni", language)}</h1>
+{language_panel}
+<section aria-labelledby="hotspot"><h2 id="hotspot">{translate("Hotspot Wi-Fi", language)}</h2>
+<p>{translate("Adattatore in uso", language)} · {html.escape(translate(adapter, language))}</p>{wifi_action}</section>
+<section aria-labelledby="updates"><h2 id="updates">{translate("Aggiornamenti", language)}</h2>{update_panel}</section>
+</main></body></html>""".encode()
+
+
 def render_page(
     rows: list[tuple[str, str]], observed_at: str, clients: list[WifiClient] | None = None,
     cockpit_url: str | None = None,
@@ -695,7 +741,6 @@ def render_page(
     update_admin_url: str | None = None,
     lan_ip: str | None = None,
     usage: SystemUsage = SystemUsage(None, None),
-    wifi_settings_url: str | None = None,
     language: str = "it",
 ) -> bytes:
     services = [row for row in rows if row[0] in SERVICE_UNITS or row[0] == NETWORK_STATE]
@@ -715,10 +760,6 @@ def render_page(
         f'<a class="cockpit-link" href="{html.escape(cockpit_url, quote=True)}">{translate("Apri AIRcockpit", language)}</a>'
         if cockpit_url else ""
     )
-    settings_link = (
-        f'<a class="cockpit-link" href="{html.escape(wifi_settings_url, quote=True)}">{translate("Impostazioni Wi-Fi", language)}</a>'
-        if wifi_settings_url else ""
-    )
     return f"""<!doctype html>
 <html lang="{language}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -733,7 +774,7 @@ header{{position:relative;isolation:isolate;overflow:hidden;display:flex;flex-di
 header::before{{content:"";position:absolute;inset:0 0 0 auto;z-index:-1;width:min(100%,36rem);background:linear-gradient(90deg,#0b141e 37%,transparent 72%),url("/status-assets/asiair-background.jpg") right 47% / auto 116% no-repeat;opacity:.86}}
 h1{{font-size:clamp(2.4rem,8vw,4rem);line-height:1;letter-spacing:-.055em;margin:0;color:var(--accent)}}
 header p,.empty{{margin:0;color:var(--muted)}}header p{{font-size:.83rem}}
-.language{{font-size:.82rem}}.language a{{color:var(--accent)}}.language [aria-current]{{font-weight:700}}
+.header-actions{{display:flex;flex-wrap:wrap;gap:.45rem}}
 .cockpit-link{{background:#0b141e;color:var(--accent);border:1px solid var(--line);border-radius:.5rem;padding:.38rem .65rem;font-size:.83rem;text-decoration:none}}
 .cockpit-link:hover,.cockpit-link:focus-visible{{border-color:var(--accent)}}
 section .cockpit-link{{display:inline-block;margin-top:.4rem}}
@@ -760,10 +801,11 @@ dt,.address{{color:var(--muted)}}dd{{margin:0;text-align:right;font-variant-nume
 .lit{{background:var(--accent)}}.level-1 .lit{{background:#ff8c90}}.level-2 .lit{{background:#ffcd77}}
 @media(max-width:640px){{.panels{{grid-template-columns:1fr}}header::before{{opacity:.64}}header p{{max-inline-size:66%;font-size:.76rem}}}}
 </style></head><body><main>
-<header><h1>AIRbridge</h1><p>{translate("Aggiornato alle", language)} {html.escape(observed_at)} UTC</p>{cockpit_link}{language_links("/", language)}</header>
+<header><h1>AIRbridge</h1><p>{translate("Aggiornato alle", language)} {html.escape(observed_at)} UTC</p>
+<nav class="header-actions"><a class="cockpit-link" href="/settings">{translate("Impostazioni", language)}</a>{cockpit_link}</nav></header>
 <div class="panels">
 <section><h2>{translate("Stato dei servizi", language)}</h2><dl>{render_rows(services, indicators=True, language=language)}</dl></section>
-<section><h2>{translate("Rete e sistema", language)}</h2><dl>{render_rows(network, language=language)}{render_usage("CPU · media 10 s", usage.cpu_percent, language=language)}{memory_row}</dl>{settings_link}</section>
+<section><h2>{translate("Rete e sistema", language)}</h2><dl>{render_rows(network, language=language)}{render_usage("CPU · media 10 s", usage.cpu_percent, language=language)}{memory_row}</dl></section>
 </div>
 <section><h2>{translate("Dispositivi connessi all’hotspot", language)}</h2>{station_list}</section>
 <section><h2>{translate("Diagnostica di rete", language)}</h2><a class="cockpit-link" href="/diagnostics">{translate("Apri diagnostica", language)}</a></section>
@@ -870,12 +912,24 @@ def make_status_handler(args: argparse.Namespace, cpu: CpuUsage | None = None) -
                     return
                 self.send_payload(payload, asset_type, "no-cache")
                 return
-            if path != "/":
+            if path not in {"/", "/settings"}:
                 self.send_error(404)
                 return
-            stamp = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
             language, cookie = language_for(self.headers, self.path)
             interface = hotspot_interface()
+            admin_url = (
+                f"https://{args.lan_ip}:8443/"
+                if Path("/etc/airbridge-update-admin-enabled").is_file() else None
+            )
+            if path == "/settings":
+                wifi_url = (
+                    admin_url + "wifi"
+                    if admin_url and Path("/usr/local/lib/airbridge/hotspot_switch.py").is_file() else None
+                )
+                payload = render_settings(hotspot_name(interface), wifi_url, admin_url, language)
+                self.send_payload(payload, "text/html; charset=utf-8", "no-store", language, cookie)
+                return
+            stamp = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
             clients = wifi_clients(
                 command("iw", "dev", interface, "station", "dump", require_success=True),
                 command("ip", "-j", "-4", "neigh", "show", "dev", interface),
@@ -885,10 +939,6 @@ def make_status_handler(args: argparse.Namespace, cpu: CpuUsage | None = None) -
                 web_relays=read_client_web_relays(),
                 language=language,
             )
-            admin_url = (
-                f"https://{args.lan_ip}:8443/"
-                if Path("/etc/airbridge-update-admin-enabled").is_file() else None
-            )
             payload = render_page(
                 read_status(args.lan_ip, args.wifi_ip, args.device_ip, interface), stamp, clients,
                 cockpit_url=aircockpit_url(args.lan_ip),
@@ -896,10 +946,6 @@ def make_status_handler(args: argparse.Namespace, cpu: CpuUsage | None = None) -
                 lan_ip=args.lan_ip,
                 usage=SystemUsage(cpu.percent if cpu is not None else None, memory_usage()),
                 update_admin_url=admin_url,
-                wifi_settings_url=(
-                    admin_url + "wifi"
-                    if admin_url and Path("/usr/local/lib/airbridge/hotspot_switch.py").is_file() else None
-                ),
                 language=language,
             )
             self.send_payload(payload, "text/html; charset=utf-8", "no-store", language, cookie)

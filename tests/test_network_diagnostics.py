@@ -44,17 +44,20 @@ class NetworkDiagnosticTests(unittest.TestCase):
                 with client.getresponse() as response:
                     self.assertIn(b"Avvia test", response.read())
                     self.assertEqual(response.getheader("Content-Language"), "it")
-                client.request("GET", "/diagnostics?lang=en", headers={"Accept-Language": "it"})
+                client.request("GET", "/settings?lang=en", headers={"Accept-Language": "it"})
                 with client.getresponse() as response:
                     page = response.read()
                     self.assertIn(b'lang="en"', page)
-                    self.assertIn(b"Run test", page)
-                    self.assertIn(b"Testing the LAN connection", page)
+                    self.assertIn(b"Interface language", page)
+                    self.assertIn(b'href="/settings?lang=it"', page)
                     cookie = response.getheader("Set-Cookie").split(";")[0]
                 client.request("GET", "/diagnostics", headers={"Accept-Language": "it", "Cookie": cookie})
                 with client.getresponse() as response:
                     self.assertEqual(response.getheader("Content-Language"), "en")
-                    response.read()
+                    page = response.read()
+                    self.assertIn(b"Run test", page)
+                    self.assertIn(b"Testing the LAN connection", page)
+                    self.assertNotIn(b"?lang=", page)
                 client.request("GET", "/diagnostics/download")
                 with client.getresponse() as response:
                     self.assertEqual(response.status, 403)

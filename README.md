@@ -97,11 +97,11 @@ The AIRbridge job replaces the gateway discovery program, status page, update ch
 
 ## Choosing the hotspot adapter
 
-Open **Wi-Fi settings** (**Impostazioni Wi-Fi** in Italian) on the status page from the local network. This HTTPS page opens without a sign-in. Choose another adapter by its product name and apply the change. The hotspot keeps its SSID, passphrase and IP address. Clients will briefly disconnect during the change. On an existing gateway with HTTPS administration enabled, install this feature with `sudo bash deploy/enable-wifi-settings.sh`.
+From the local network, open **Settings → Wi-Fi hotspot → Wi-Fi settings**. This HTTPS page opens without a sign-in. Choose another adapter by its product name and apply the change. The hotspot keeps its SSID, passphrase and IP address. Clients will briefly disconnect during the change. On an existing gateway with HTTPS administration enabled, install this feature with `sudo bash deploy/enable-wifi-settings.sh`.
 
 ## Network diagnostics
 
-The gateway status, diagnostics, Wi-Fi settings and update pages are available in English and Italian. AIRbridge uses your browser language on the first visit, with English as the fallback. Use **English** or **Italiano** to save your preference.
+The gateway status, diagnostics, Wi-Fi settings and update pages are available in English and Italian. AIRbridge uses your browser language on the first visit, with English as the fallback. Open **Settings → Interface language** and select **English** or **Italiano** to save your preference.
 
 The **Network and system** section of the status page shows Raspberry Pi CPU utilization averaged over the last 10 seconds, as well as current used and total RAM. Values refresh every 15 seconds.
 
