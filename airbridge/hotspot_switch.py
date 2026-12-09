@@ -94,7 +94,7 @@ def switch(target: str) -> None:
         if not active_on(name):
             raise ValueError("L’hotspot non risulta attivo sulla radio selezionata.")
         address = subprocess.check_output(
-            ["/usr/sbin/ip", "-j", "-4", "address", "show", "dev", name], timeout=5,
+            ["ip", "-j", "-4", "address", "show", "dev", name], timeout=5,
         )
         if not any(item.get("local") == "192.168.77.1" and item.get("prefixlen") == 24
                    for link in json.loads(address) for item in link["addr_info"]):

@@ -7,7 +7,7 @@ After=network-online.target
 Type=oneshot
 User=airbridge-status
 StateDirectory=airbridge-updates
-ExecStartPre=-+/usr/bin/apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update
+ExecStartPre=-+/bin/sh -c 'test -x /usr/bin/apt-get || exit 0; exec /usr/bin/apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update'
 ExecStart=/usr/bin/python3 /usr/local/lib/airbridge/update_check.py
 NoNewPrivileges=yes
 ProtectSystem=strict

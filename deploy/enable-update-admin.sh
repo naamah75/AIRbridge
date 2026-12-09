@@ -3,7 +3,8 @@ set -euo pipefail
 umask 077
 
 source_dir=$(cd -- "$(dirname -- "$0")/.." && pwd)
-lan_address=$(ip -o -4 address show dev eth0 scope global | awk 'NR == 1 { print $4 }')
+source "$source_dir/deploy/network.sh"
+select_airbridge_lan
 lan_ip=${lan_address%/*}
 python3 -c 'from ipaddress import IPv4Address; import sys; IPv4Address(sys.argv[1])' "$lan_ip"
 command -v openssl >/dev/null

@@ -12,12 +12,9 @@ device_ip=$2
 lan_port=$3
 device_port=${4:-80}
 source_dir=$(cd -- "$(dirname -- "$0")/.." && pwd)
-lan_address=$(ip -o -4 addr show dev eth0 scope global | awk 'NR == 1 {print $4}')
-wifi_interface=wlan0
-if [[ -f /etc/airbridge/wifi-interface ]]; then
-    read -r wifi_interface < /etc/airbridge/wifi-interface
-fi
-[[ $wifi_interface =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ ]]
+source "$(dirname -- "$0")/network.sh"
+select_airbridge_lan
+select_airbridge_wifi
 wifi_address=$(ip -o -4 addr show dev "$wifi_interface" scope global | awk 'NR == 1 {print $4}')
 lan_ip=${lan_address%/*}
 wifi_ip=${wifi_address%/*}
@@ -67,7 +64,7 @@ After=NetworkManager.service
 
 [Socket]
 ListenStream=$lan_ip:$lan_port
-BindToDevice=eth0
+BindToDevice=$lan_interface
 
 [Install]
 WantedBy=sockets.target

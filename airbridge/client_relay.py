@@ -26,7 +26,7 @@ else:
 def hotspot_mac(address: str) -> str | None:
     try:
         result = subprocess.run(
-            ["/usr/sbin/ip", "-j", "-4", "neigh", "show", "to", address, "dev", hotspot_interface()],
+            ["ip", "-j", "-4", "neigh", "show", "to", address, "dev", hotspot_interface()],
             capture_output=True, timeout=2, check=True,
         )
         return next((

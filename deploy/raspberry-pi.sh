@@ -10,17 +10,18 @@ fi
 export LC_ALL=C
 asiair_mac=$1
 hotspot_profile=airbridge-hotspot
-wifi_interface=wlan0
-if [[ -f /etc/airbridge/wifi-interface ]]; then
-    read -r wifi_interface < /etc/airbridge/wifi-interface
-fi
-[[ $wifi_interface =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ ]]
+source "$(dirname -- "$0")/network.sh"
+select_airbridge_lan
+select_airbridge_wifi
 ports=(4400 4700 4800 4801 4900)
-home_address=$(ip -o -4 address show dev eth0 scope global | awk 'NR == 1 { print $4 }')
-home_ip=${home_address%/*}
+home_ip=${lan_address%/*}
+dnsmasq=$(command -v dnsmasq)
+dhcp_group=$(id -gn nobody)
+proxy=/usr/lib/systemd/systemd-socket-proxyd
+if [[ ! -x $proxy ]]; then proxy=/lib/systemd/systemd-socket-proxyd; fi
 
-if [[ -z $home_ip ]]; then
-    printf 'eth0 deve avere un indirizzo IPv4 prima del provisioning.\n' >&2
+if [[ ! -x $proxy ]]; then
+    printf 'AIRbridge requires systemd-socket-proxyd.\n' >&2
     exit 1
 fi
 if [[ $(nmcli -g WIFI-PROPERTIES.AP device show "$wifi_interface") != yes ]]; then
@@ -32,7 +33,12 @@ if [[ -n $(ip -4 route show match 192.168.77.0/24 | grep -vF "192.168.77.0/24 de
     exit 1
 fi
 
-if ! nmcli -g connection.uuid connection show "$hotspot_profile" >/dev/null 2>&1; then
+if old_wifi=$(nmcli -g connection.interface-name connection show "$hotspot_profile" 2>/dev/null); then
+    if [[ -n $old_wifi && $old_wifi != "$wifi_interface" ]]; then
+        printf 'The hotspot already uses %s. Use AIRbridge Wi-Fi settings to move it to %s.\n' "$old_wifi" "$wifi_interface" >&2
+        exit 1
+    fi
+else
     # Imager may already contain the chosen SSID and password as a client profile.
     wifi_psk=$(nmcli --escape no --show-secrets -g 802-11-wireless-security.psk connection show netplan-wlan0-AIRbridge 2>/dev/null || true)
     if [[ ${#wifi_psk} -lt 8 ]]; then
@@ -74,13 +80,16 @@ done
 
 install -d -m 0755 /etc/airbridge
 install -d -m 0755 /etc/airbridge/dhcp.d
-install -d -o nobody -g nogroup -m 0750 /var/lib/airbridge
+printf '%s\n' "$lan_interface" > /etc/airbridge/lan-interface
+printf '%s\n' "$wifi_interface" > /etc/airbridge/wifi-interface
+chmod 0644 /etc/airbridge/{lan,wifi}-interface
+install -d -o nobody -g "$dhcp_group" -m 0750 /var/lib/airbridge
 cat > /etc/airbridge/dnsmasq.conf <<EOF
 port=0
 interface=$wifi_interface
 bind-dynamic
 user=nobody
-group=nogroup
+group=$dhcp_group
 dhcp-authoritative
 dhcp-range=192.168.77.20,192.168.77.60,255.255.255.0,12h
 dhcp-host=$asiair_mac,set:asiair,192.168.77.10
@@ -89,15 +98,15 @@ dhcp-option=option:dns-server
 dhcp-leasefile=/var/lib/airbridge/dnsmasq.leases
 conf-dir=/etc/airbridge/dhcp.d,*.conf
 EOF
-/usr/sbin/dnsmasq --test --conf-file=/etc/airbridge/dnsmasq.conf
+"$dnsmasq" --test --conf-file=/etc/airbridge/dnsmasq.conf
 
-cat > /etc/systemd/system/airbridge-dhcp.service <<'EOF'
+cat > /etc/systemd/system/airbridge-dhcp.service <<EOF
 [Unit]
 Description=AIRbridge DHCP on the dedicated Wi-Fi interface
 After=NetworkManager.service
 
 [Service]
-ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=/etc/airbridge/dnsmasq.conf
+ExecStart=$dnsmasq --keep-in-foreground --conf-file=/etc/airbridge/dnsmasq.conf
 Restart=on-failure
 RestartSec=2s
 
@@ -111,19 +120,19 @@ Description=AIRbridge Ethernet listener on TCP %i
 
 [Socket]
 ListenStream=$home_ip:%i
-BindToDevice=eth0
+BindToDevice=$lan_interface
 FreeBind=yes
 
 [Install]
 WantedBy=sockets.target
 EOF
 
-cat > /etc/systemd/system/airbridge-tcp@.service <<'EOF'
+cat > /etc/systemd/system/airbridge-tcp@.service <<EOF
 [Unit]
 Description=AIRbridge TCP %i relay to ASIAIR
 
 [Service]
-ExecStart=/usr/lib/systemd/systemd-socket-proxyd 192.168.77.10:%i
+ExecStart=$proxy 192.168.77.10:%i
 DynamicUser=yes
 NoNewPrivileges=yes
 EOF

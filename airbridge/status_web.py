@@ -25,7 +25,11 @@ from urllib.parse import urlsplit
 
 DIAGNOSTIC_SIZE = 4 * 1024 * 1024
 DIAGNOSTIC_DATA = bytes(DIAGNOSTIC_SIZE)
-PROXY_BINARY = Path("/usr/lib/systemd/systemd-socket-proxyd")
+PROXY_BINARY = next(
+    (path for path in (Path("/usr/lib/systemd/systemd-socket-proxyd"), Path("/lib/systemd/systemd-socket-proxyd"))
+     if path.is_file()),
+    Path("/usr/lib/systemd/systemd-socket-proxyd"),
+)
 
 
 class DiagnosticEcho(BaseRequestHandler):
@@ -93,7 +97,7 @@ def relay_latency() -> float | None:
 def wifi_latency(device_ip: str, interface: str = "wlan0") -> dict | None:
     try:
         result = subprocess.run(
-            ["/usr/bin/ping", "-n", "-c", "8", "-i", ".25", "-w", "4", "-I", interface, device_ip],
+            ["ping", "-n", "-c", "8", "-i", ".25", "-w", "4", "-I", interface, device_ip],
             capture_output=True, text=True, timeout=5, env={**os.environ, "LC_ALL": "C"},
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -109,7 +113,7 @@ def wifi_latency(device_ip: str, interface: str = "wlan0") -> dict | None:
 
 
 def wifi_counters(mac: str, interface: str) -> tuple[int, int] | None:
-    station = command("/usr/sbin/iw", "dev", interface, "station", "get", mac, require_success=True) or ""
+    station = command("iw", "dev", interface, "station", "get", mac, require_success=True) or ""
     counters = dict(re.findall(r"^\s*(rx|tx) bytes:\s*(\d+)", station, re.M))
     if counters.keys() >= {"rx", "tx"}:
         return int(counters["rx"]), int(counters["tx"])
@@ -838,7 +842,7 @@ def make_status_handler(args: argparse.Namespace, cpu: CpuUsage | None = None) -
             stamp = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
             interface = hotspot_interface()
             clients = wifi_clients(
-                command("/usr/sbin/iw", "dev", interface, "station", "dump", require_success=True),
+                command("iw", "dev", interface, "station", "dump", require_success=True),
                 command("ip", "-j", "-4", "neigh", "show", "dev", interface),
                 args.device_ip,
                 vendors=read_vendor_registry(),

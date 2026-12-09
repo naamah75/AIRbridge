@@ -15,10 +15,10 @@ from urllib.parse import parse_qs
 
 if __package__:
     from .update_source import STATE_FILE, valid_revision
-    from .wifi_config import hotspot_adapters, hotspot_interface, hotspot_name, INTERFACE_NAME
+    from .wifi_config import configured_interface, hotspot_adapters, hotspot_interface, hotspot_name, INTERFACE_NAME, LAN_INTERFACE_FILE
 else:
     from update_source import STATE_FILE, valid_revision
-    from wifi_config import hotspot_adapters, hotspot_interface, hotspot_name, INTERFACE_NAME
+    from wifi_config import configured_interface, hotspot_adapters, hotspot_interface, hotspot_name, INTERFACE_NAME, LAN_INTERFACE_FILE
 
 
 JOBS = {
@@ -31,16 +31,19 @@ WIFI_HELPER = Path("/usr/local/lib/airbridge/hotspot_switch.py")
 
 
 def ethernet_network(lan_ip: str) -> IPv4Network | None:
+    interface = configured_interface(LAN_INTERFACE_FILE)
+    device = ["dev", interface] if interface else []
     try:
         output = subprocess.check_output(
-            ["/usr/sbin/ip", "-j", "-4", "address", "show", "dev", "eth0", "scope", "global"],
+            ["ip", "-j", "-4", "address", "show", *device, "scope", "global"],
             timeout=3,
         )
-        return next((
+        matches = [
             IPv4Interface(f'{item["local"]}/{item["prefixlen"]}').network
             for link in json.loads(output) for item in link["addr_info"]
             if item.get("local") == lan_ip
-        ), None)
+        ]
+        return matches[0] if len(matches) == 1 else None
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
         return None
 

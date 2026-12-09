@@ -6,16 +6,21 @@ from pathlib import Path
 
 
 INTERFACE_FILE = Path("/etc/airbridge/wifi-interface")
+LAN_INTERFACE_FILE = Path("/etc/airbridge/lan-interface")
 HOTSPOT_PROFILE = "airbridge-hotspot"
 INTERFACE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,14}")
 
 
-def hotspot_interface() -> str:
+def configured_interface(path: Path) -> str:
     try:
-        interface = INTERFACE_FILE.read_text(encoding="ascii").strip()
+        interface = path.read_text(encoding="ascii").strip()
     except (OSError, ValueError):
-        return "wlan0"
-    return interface if INTERFACE_NAME.fullmatch(interface) else "wlan0"
+        return ""
+    return interface if INTERFACE_NAME.fullmatch(interface) else ""
+
+
+def hotspot_interface() -> str:
+    return configured_interface(INTERFACE_FILE) or "wlan0"
 
 
 def nmcli(*args: str, timeout: int = 5) -> str:

@@ -3,9 +3,11 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: sudo bash install.sh [--mac ASIAIR_WIFI_MAC] [--internet]
+Usage: sudo bash install.sh [--mac ASIAIR_WIFI_MAC] [--lan INTERFACE] [--wifi INTERFACE]
+                            [--internet] [--dns IPV4] [--check]
 
-Run on a Raspberry Pi with Ethernet connected to the home LAN.
+Run on Linux with systemd and NetworkManager. Unambiguous interfaces are detected automatically.
+Use --check to print the selected interfaces without changing the system.
 Interactive setup asks for the Wi-Fi MAC and whether to enable Telescope Network.
 Without --internet, unattended setup uses local mode on a new installation.
 EOF
@@ -13,6 +15,7 @@ EOF
 
 mac=
 internet=no
+check_only=no
 while (($#)); do
     case "$1" in
         --mac)
@@ -22,6 +25,24 @@ while (($#)); do
             ;;
         --internet)
             internet=yes
+            shift
+            ;;
+        --dns)
+            if (($# < 2)) || [[ ! $2 =~ ^[0-9.]+$ ]]; then usage >&2; exit 2; fi
+            export AIRBRIDGE_DNS_SERVER=$2
+            shift 2
+            ;;
+        --lan|--wifi)
+            if (($# < 2)) || [[ ! $2 =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ ]]; then usage >&2; exit 2; fi
+            if [[ $1 == --lan ]]; then
+                export AIRBRIDGE_LAN_INTERFACE=$2
+            else
+                export AIRBRIDGE_WIFI_INTERFACE=$2
+            fi
+            shift 2
+            ;;
+        --check)
+            check_only=yes
             shift
             ;;
         -h|--help)
@@ -35,20 +56,29 @@ while (($#)); do
     esac
 done
 
-if ((EUID != 0)); then
+if [[ $check_only != yes ]] && ((EUID != 0)); then
     printf 'Run this installer with sudo.\n' >&2
     exit 1
 fi
 
 source_dir=$(cd -- "$(dirname -- "$0")" && pwd)
-if ! command -v nmcli >/dev/null || ! command -v python3 >/dev/null; then
-    printf 'Raspberry Pi OS with NetworkManager and Python 3 is required.\n' >&2
+if ! command -v nmcli >/dev/null || ! command -v ip >/dev/null || ! command -v systemctl >/dev/null ||
+   ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+    printf 'AIRbridge requires systemd, NetworkManager, iproute2 and Python 3.11 or later.\n' >&2
     exit 1
 fi
-home_address=$(ip -o -4 address show dev eth0 scope global | awk 'NR == 1 { print $4 }')
-if [[ -z $home_address ]]; then
-    printf 'Connect Ethernet to your home router and wait for an IPv4 address.\n' >&2
-    exit 1
+source "$source_dir/deploy/network.sh"
+select_airbridge_lan
+select_airbridge_wifi
+printf 'LAN: %s (%s)\nHotspot: %s\n' "$lan_interface" "$lan_address" "$wifi_interface"
+if [[ $check_only == yes ]]; then exit 0; fi
+export AIRBRIDGE_LAN_INTERFACE=$lan_interface AIRBRIDGE_WIFI_INTERFACE=$wifi_interface
+if [[ -f /etc/airbridge/lan-interface ]]; then
+    read -r installed_lan < /etc/airbridge/lan-interface
+    if [[ $installed_lan != "$lan_interface" ]]; then
+        printf 'AIRbridge already uses %s for the LAN. Select that interface when reinstalling.\n' "$installed_lan" >&2
+        exit 1
+    fi
 fi
 
 if [[ -z $mac && -r /etc/airbridge/dnsmasq.conf ]]; then
@@ -67,14 +97,24 @@ if [[ $internet == no && -t 0 ]] && ! systemctl is-active --quiet airbridge-inte
     read -r -p 'Allow this ASIAIR to reach the Internet for Telescope Network? [y/N] ' response
     case "$response" in y|Y|yes|YES) internet=yes ;; esac
 fi
+if [[ $internet == yes ]]; then
+    select_airbridge_dns
+    export AIRBRIDGE_DNS_SERVER=$dns_server
+fi
 
 packages=()
-if [[ ! -x /usr/sbin/dnsmasq ]]; then packages+=(dnsmasq-base); fi
-if [[ ! -x /usr/sbin/iw ]]; then packages+=(iw); fi
-if [[ ! -r /usr/share/ieee-data/oui.csv ]]; then packages+=(ieee-data); fi
-if ! command -v avahi-browse >/dev/null; then packages+=(avahi-utils); fi
+if ! command -v dnsmasq >/dev/null; then packages+=(dnsmasq-base); fi
 if ! command -v openssl >/dev/null; then packages+=(openssl); fi
-if [[ $internet == yes && ! -x /usr/sbin/nft ]]; then packages+=(nftables); fi
+if [[ $internet == yes ]] && ! command -v nft >/dev/null; then packages+=(nftables); fi
+if command -v apt-get >/dev/null; then
+    if ! command -v iw >/dev/null; then packages+=(iw); fi
+    if ! command -v ping >/dev/null; then packages+=(iputils-ping); fi
+    if [[ ! -r /usr/share/ieee-data/oui.csv ]]; then packages+=(ieee-data); fi
+    if ! command -v avahi-browse >/dev/null; then packages+=(avahi-utils); fi
+elif (("${#packages[@]}")); then
+    printf 'Install dnsmasq, OpenSSL and (for Internet mode) nftables with your package manager, then rerun the installer.\n' >&2
+    exit 1
+fi
 if ((${#packages[@]})); then
     apt-get update
     apt-get install -y "${packages[@]}"
@@ -87,7 +127,7 @@ else
     bash "$source_dir/deploy/install-services.sh"
 fi
 
-printf '\nAIRbridge status page: http://%s:8080/\n' "${home_address%/*}"
+printf '\nAIRbridge status page: http://%s:8080/\n' "${lan_address%/*}"
 printf 'Connect the ASIAIR to the AIRbridge hotspot in Station Mode.\n'
 printf 'To view the hotspot password locally, run:\n'
 printf '  sudo nmcli --show-secrets -g 802-11-wireless-security.psk connection show airbridge-hotspot\n'

@@ -1,27 +1,63 @@
 # AIRbridge
 
-AIRbridge is a Raspberry Pi appliance for using the ZWO ASIAIR app from a home Wi-Fi network. The Raspberry Pi connects to the home LAN over Ethernet and creates a dedicated Wi-Fi access point. ASIAIR joins that access point in Station Mode. The Pi relays local discovery and the TCP services used by the official app.
+AIRbridge lets the ZWO ASIAIR app find and connect to ASIAIR from your home Wi-Fi. A Linux gateway connects to the home LAN over Ethernet and runs a dedicated Wi-Fi access point. ASIAIR joins that access point in Station Mode. The gateway relays local discovery and the TCP services used by the official app.
 
-The Raspberry Pi serves a status page with service LEDs, clients currently associated with its hotspot, and their IPv4 address and Wi-Fi signal in dBm when available. It looks up manufacturers in a local IEEE database. An administrator can set names for known devices in `/etc/airbridge/client-labels.json` using a JSON object mapping MAC addresses to names. An astrophotography dashboard can run separately, for example in Docker on another machine. The bridge carries the official app's authentication traffic unchanged.
+The gateway serves a status page with service LEDs, hotspot clients and their IPv4 address and Wi-Fi signal in dBm when available. It looks up manufacturers in a local IEEE database. An administrator can set names for known devices in `/etc/airbridge/client-labels.json` using a JSON object mapping MAC addresses to names. An astrophotography dashboard can run separately, for example in Docker on another machine. The bridge carries the official app's authentication traffic unchanged.
 
 ## Requirements
 
-- Raspberry Pi with an Ethernet port and a Wi-Fi adapter that supports access-point mode. Tested on a Raspberry Pi 3 Model B with Raspberry Pi OS Lite, based on Debian 13.
-- Raspberry Pi OS with NetworkManager, Python 3.11 or later and systemd. Enable SSH for headless setup and set your WLAN country in Raspberry Pi Imager or with raspi-config.
-- A stable IPv4 address for Ethernet, ideally a DHCP reservation. The installer reads that address from eth0. It reserves 192.168.77.10 for ASIAIR on the dedicated 192.168.77.0/24 network. This network needs to be free on the Raspberry Pi.
+- A Linux host with a wired LAN port and a Wi-Fi adapter supporting access-point mode. The gateway has been hardware-tested on Raspberry Pi OS Lite on a Raspberry Pi 3 Model B.
+- systemd (including `systemd-socket-proxyd`), Python 3.11 or later, iproute2 and NetworkManager. NetworkManager must manage the hotspot radio. Configure the WLAN regulatory country for your location.
+- A stable IPv4 address on the LAN interface, ideally a DHCP reservation. AIRbridge reserves 192.168.77.10 for ASIAIR on the dedicated 192.168.77.0/24 network. The hotspot network must be free on the host.
+- On systems without APT, install dnsmasq and OpenSSL using the distribution's package manager. Internet mode also needs nftables. Install `iw`, iputils ping and `avahi-browse` for Wi-Fi diagnostics and optional AIRcockpit discovery. The operating-system update controls use APT.
 - The Wi-Fi MAC address of the ASIAIR in Station Mode, available from its current router's client list. Use that address for the DHCP reservation during installation.
 
 ## Install
 
-Connect the Pi to the home router by Ethernet. If Git is missing, install it with `sudo apt install git`. Then run the following on the Pi.
+### Prepare Debian or another Linux host
+
+Connect the host to your home router over Ethernet. On a minimal Debian installation, install the following prerequisites if needed:
+
+~~~sh
+sudo apt update
+sudo apt install git python3 iproute2 network-manager
+~~~
+
+NetworkManager must be running and manage the Wi-Fi adapter you want to use as an access point. Check `systemctl is-active NetworkManager` and `nmcli device status`. If the radio appears as `unmanaged`, check whether another network service is managing that adapter before transferring it to NetworkManager. Ethernet needs an IPv4 address and can keep its existing configuration.
+
+On other Linux distributions, install the same prerequisites with the distribution's package manager. On systems without APT, install the dependencies listed above before running the installer.
+
+### Find and check the interfaces
+
+Download AIRbridge and look up the interface names on your machine:
 
 ~~~sh
 git clone https://github.com/naamah75/AIRbridge.git
 cd AIRbridge
-sudo bash install.sh
+ip -br -4 address
+nmcli device status
+bash install.sh --check
 ~~~
 
-The installer asks for the ASIAIR Wi-Fi MAC address and whether to enable Internet access for Telescope Network. It installs any missing dependencies, creates the 2.4 GHz **AIRbridge** hotspot and enables discovery, TCP relays and the status page at boot. It reuses an AIRbridge Wi-Fi password configured in Raspberry Pi Imager when that profile exists, or generates a password. View it locally on the Pi when connecting the ASIAIR.
+The check prints the Ethernet interface and address used by the home LAN and the Wi-Fi interface used by the hotspot. For the LAN, automatic selection prefers a wired interface with a default route. If there are multiple eligible interfaces for either role, supply the names explicitly. For example, a Debian machine that previously reported `Device "eth0" does not exist` might use `enp2s0` for wired LAN and `wlp3s0` for Wi-Fi:
+
+~~~sh
+bash install.sh --check --lan enp2s0 --wifi wlp3s0
+~~~
+
+Use the names reported by your machine. Some USB Wi-Fi adapters use a name starting with `wlx`. To verify AP support for the example radio, run `nmcli -g WIFI-PROPERTIES.AP device show wlp3s0`. It should report `yes`. The `--check` command requires no root privileges and changes no configuration.
+
+### Install and connect ASIAIR
+
+Use the same interface names you just checked:
+
+~~~sh
+sudo bash install.sh --lan enp2s0 --wifi wlp3s0
+~~~
+
+If automatic selection chose the correct interfaces, you can run `sudo bash install.sh` without interface arguments. The installer asks for the ASIAIR Wi-Fi MAC address and whether to enable Internet access for Telescope Network. For an unattended installation, pass `--mac AA:BB:CC:DD:EE:FF` using the ASIAIR Station Mode MAC. For optional Internet access add `--internet`. If NetworkManager does not supply a DNS server for the wired LAN, also pass `--dns` with a reachable IPv4 resolver.
+
+The installer creates the 2.4 GHz **AIRbridge** hotspot and enables discovery, TCP relays and the status page at boot. It reuses an AIRbridge Wi-Fi password configured in Raspberry Pi Imager when that profile exists, or generates a password. View it locally when connecting ASIAIR.
 
 ~~~sh
 sudo nmcli --show-secrets -g 802-11-wireless-security.psk connection show airbridge-hotspot
@@ -29,9 +65,11 @@ sudo nmcli --show-secrets -g 802-11-wireless-security.psk connection show airbri
 
 1. Open the official app and connect the ASIAIR to **AIRbridge** in Station Mode.
 2. Return the phone to the home Wi-Fi and run device discovery in the app.
-3. Open the status page at the Raspberry Pi's Ethernet address on port 8080, for example http://192.168.1.80:8080/.
+3. Open the status page using the LAN address printed by the installer, for example http://192.168.1.80:8080/.
 
 The local bridge uses UDP 4720 for discovery and TCP 4400, 4700, 4800, 4801 and 4900 for the app.
+
+Interface detection was tested with simulated Debian-style names, and `--check` was run on Raspberry Pi OS with its existing adapters. A complete installation on a separate Debian machine is still pending.
 
 ## Updating an existing gateway
 
