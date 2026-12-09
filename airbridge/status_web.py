@@ -10,13 +10,14 @@ import re
 import socket
 import subprocess
 import sys
+from collections import deque
 from datetime import UTC, datetime
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from socketserver import BaseRequestHandler, ThreadingTCPServer
 from statistics import median
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
 from time import monotonic, perf_counter_ns, sleep
 from typing import NamedTuple
 from urllib.parse import urlsplit
@@ -89,10 +90,10 @@ def relay_latency() -> float | None:
         return None
 
 
-def wifi_latency(device_ip: str) -> dict | None:
+def wifi_latency(device_ip: str, interface: str = "wlan0") -> dict | None:
     try:
         result = subprocess.run(
-            ["/usr/bin/ping", "-n", "-c", "8", "-i", ".25", "-w", "4", "-I", "wlan0", device_ip],
+            ["/usr/bin/ping", "-n", "-c", "8", "-i", ".25", "-w", "4", "-I", interface, device_ip],
             capture_output=True, text=True, timeout=5, env={**os.environ, "LC_ALL": "C"},
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -107,17 +108,17 @@ def wifi_latency(device_ip: str) -> dict | None:
     }
 
 
-def wifi_counters(mac: str) -> tuple[int, int] | None:
-    station = command("/usr/sbin/iw", "dev", "wlan0", "station", "get", mac, require_success=True) or ""
+def wifi_counters(mac: str, interface: str) -> tuple[int, int] | None:
+    station = command("/usr/sbin/iw", "dev", interface, "station", "get", mac, require_success=True) or ""
     counters = dict(re.findall(r"^\s*(rx|tx) bytes:\s*(\d+)", station, re.M))
     if counters.keys() >= {"rx", "tx"}:
         return int(counters["rx"]), int(counters["tx"])
     return None
 
 
-def wifi_traffic(device_ip: str) -> dict | None:
+def wifi_traffic(device_ip: str, interface: str = "wlan0") -> dict | None:
     def neighbor() -> str | None:
-        raw = command("ip", "-j", "-4", "neigh", "show", "to", device_ip, "dev", "wlan0") or "[]"
+        raw = command("ip", "-j", "-4", "neigh", "show", "to", device_ip, "dev", interface) or "[]"
         try:
             rows = json.loads(raw)
         except ValueError:
@@ -127,12 +128,12 @@ def wifi_traffic(device_ip: str) -> dict | None:
         return next((row["lladdr"] for row in rows if isinstance(row, dict) and row.get("lladdr")), None)
 
     mac = neighbor()
-    before = wifi_counters(mac) if mac else None
+    before = wifi_counters(mac, interface) if mac else None
     if not before:
         return None
     start = monotonic()
     sleep(2)
-    after = wifi_counters(mac)
+    after = wifi_counters(mac, interface)
     elapsed = monotonic() - start
     if not after or neighbor() != mac or any(new < old for old, new in zip(before, after, strict=True)):
         return None
@@ -234,6 +235,19 @@ if __package__:
 else:
     from update_source import STATE_FILE, valid_revision
 
+try:
+    if __package__:
+        from .wifi_config import hotspot_interface, hotspot_name
+    else:
+        from wifi_config import hotspot_interface, hotspot_name
+except ModuleNotFoundError:
+    # Older installs can update the status page before installing Wi-Fi administration.
+    def hotspot_interface() -> str:
+        return "wlan0"
+
+    def hotspot_name(interface: str) -> str:
+        return "Wi-Fi integrato"
+
 
 class WifiClient(NamedTuple):
     name: str
@@ -251,6 +265,57 @@ class WifiClient(NamedTuple):
 class ClientWebRelay(NamedTuple):
     port: int
     address: str | None = None
+
+
+class SystemUsage(NamedTuple):
+    cpu_percent: float | None
+    memory: tuple[int, int] | None
+
+
+def cpu_ticks() -> tuple[int, int] | None:
+    try:
+        with Path("/proc/stat").open(encoding="ascii") as source:
+            label, *fields = source.readline().split()
+        if label == "cpu" and len(fields) >= 8:
+            ticks = [int(field) for field in fields[:8]]
+            return sum(ticks), ticks[3] + ticks[4]
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def memory_usage() -> tuple[int, int] | None:
+    try:
+        info = Path("/proc/meminfo").read_text(encoding="ascii")
+        values = dict(re.findall(r"^(MemTotal|MemAvailable):\s+(\d+) kB$", info, re.M))
+        total, available = int(values["MemTotal"]), int(values["MemAvailable"])
+    except (OSError, KeyError):
+        return None
+    return (total - available, total) if 0 <= available <= total and total > 0 else None
+
+
+class CpuUsage:
+    def __init__(self) -> None:
+        self.samples: deque[tuple[int, int]] = deque(maxlen=11)
+        self.percent: float | None = None
+
+    def sample(self) -> None:
+        ticks = cpu_ticks()
+        if ticks is None:
+            self.samples.clear()
+            self.percent = None
+            return
+        self.samples.append(ticks)
+        if len(self.samples) < self.samples.maxlen:
+            return
+        total = ticks[0] - self.samples[0][0]
+        idle = ticks[1] - self.samples[0][1]
+        self.percent = (total - idle) * 100 / total if total > 0 and 0 <= idle <= total else None
+
+    def run(self, stop: Event) -> None:
+        while not stop.is_set():
+            self.sample()
+            stop.wait(1)
 
 
 def station_number(fields: dict[str, str], key: str) -> int | None:
@@ -441,17 +506,18 @@ def wifi_clients(
     return clients
 
 
-def read_status(lan_ip: str, wifi_ip: str, device_ip: str) -> list[tuple[str, str]]:
+def read_status(lan_ip: str, wifi_ip: str, device_ip: str, interface: str = "wlan0") -> list[tuple[str, str]]:
     labels = {"active": "Attivo", "inactive": "Disattivato", "failed": "Errore", "activating": "Avvio"}
     rows = [
         ("Ethernet", lan_ip),
         ("Hotspot AIRbridge", wifi_ip),
+        ("Radio hotspot", hotspot_name(interface)),
         ("Indirizzo ASIAIR", device_ip),
     ]
     for label, unit in SERVICE_UNITS.items():
         rows.append((label, labels.get(command("systemctl", "is-active", unit), "Stato non disponibile")))
     try:
-        neighbors = json.loads(command("ip", "-j", "-4", "neigh", "show", "to", device_ip, "dev", "wlan0") or "[]")
+        neighbors = json.loads(command("ip", "-j", "-4", "neigh", "show", "to", device_ip, "dev", interface) or "[]")
         state = next((entry["state"] for entry in neighbors if entry.get("state")), [])
     except (ValueError, TypeError):
         state = []
@@ -581,15 +647,31 @@ def render_client(client: WifiClient, lan_ip: str | None) -> str:
     )
 
 
+def render_usage(label: str, percent: float | None, detail: str = "") -> str:
+    if percent is None:
+        return f'<div><dt>{label}</dt><dd>Non disponibile</dd></div>'
+    return (
+        f'<div><dt>{label}</dt><dd class="resource-value">'
+        f'<span>{percent:.0f}%{detail}</span>'
+        f'<progress aria-label="{label}" max="100" value="{percent:.1f}"></progress></dd></div>'
+    )
+
+
 def render_page(
     rows: list[tuple[str, str]], observed_at: str, clients: list[WifiClient] | None = None,
     cockpit_url: str | None = None,
     updates: dict | None = None,
     update_admin_url: str | None = None,
     lan_ip: str | None = None,
+    usage: SystemUsage = SystemUsage(None, None),
+    wifi_settings_url: str | None = None,
 ) -> bytes:
     services = [row for row in rows if row[0] in SERVICE_UNITS or row[0] == NETWORK_STATE]
     network = [row for row in rows if row[0] not in SERVICE_UNITS and row[0] != NETWORK_STATE]
+    memory_row = render_usage("Memoria RAM", None)
+    if usage.memory is not None:
+        used, total = usage.memory
+        memory_row = render_usage("Memoria RAM", used * 100 / total, f" · {used / 1024:.0f} / {total / 1024:.0f} MiB")
     if clients is None:
         station_list = '<p class="empty">Stato delle associazioni non disponibile.</p>'
     elif clients:
@@ -600,6 +682,10 @@ def render_page(
     cockpit_link = (
         f'<a class="cockpit-link" href="{html.escape(cockpit_url, quote=True)}">Apri AIRcockpit</a>'
         if cockpit_url else ""
+    )
+    settings_link = (
+        f'<a class="cockpit-link" href="{html.escape(wifi_settings_url, quote=True)}">Impostazioni Wi-Fi</a>'
+        if wifi_settings_url else ""
     )
     return f"""<!doctype html>
 <html lang="it"><head><meta charset="utf-8">
@@ -625,6 +711,8 @@ h2{{font-size:1.05rem;margin:0 0 .7rem;letter-spacing:.01em}}
 dl,.clients{{margin:0;padding:0}}
 dl div,.clients li{{display:flex;align-items:center;justify-content:space-between;gap:.5rem 1rem;padding:.7rem 0;border-top:1px solid var(--line)}}
 dt,.address{{color:var(--muted)}}dd{{margin:0;text-align:right;font-variant-numeric:tabular-nums}}
+.resource-value{{display:grid;justify-items:end;gap:.28rem}}
+.resource-value progress{{display:block;width:8rem;max-width:100%;height:.45rem;accent-color:var(--accent)}}
 .led{{display:inline-block;width:.58rem;height:.58rem;border-radius:50%;margin-right:.48rem;background:var(--led,#8392a1);box-shadow:0 0 .7rem color-mix(in srgb,var(--led,#8392a1) 45%,transparent)}}
 .green{{--led:#5fe8a6}}.amber{{--led:#ffcd77}}.red{{--led:#ff8c90}}
 .clients strong{{font-size:.97rem;overflow-wrap:anywhere}}.address{{display:block;font-size:.83rem;font-variant-numeric:tabular-nums;margin-top:.18rem}}
@@ -642,7 +730,7 @@ dt,.address{{color:var(--muted)}}dd{{margin:0;text-align:right;font-variant-nume
 <header><h1>AIRbridge</h1><p>Aggiornato alle {html.escape(observed_at)} UTC</p>{cockpit_link}</header>
 <div class="panels">
 <section><h2>Stato dei servizi</h2><dl>{render_rows(services, indicators=True)}</dl></section>
-<section><h2>Rete e sistema</h2><dl>{render_rows(network)}</dl></section>
+<section><h2>Rete e sistema</h2><dl>{render_rows(network)}{render_usage("CPU · media 10 s", usage.cpu_percent)}{memory_row}</dl>{settings_link}</section>
 </div>
 <section><h2>Dispositivi connessi all’hotspot</h2>{station_list}</section>
 <section><h2>Diagnostica di rete</h2><a class="cockpit-link" href="/diagnostics">Apri diagnostica</a></section>
@@ -650,7 +738,7 @@ dt,.address{{color:var(--muted)}}dd{{margin:0;text-align:right;font-variant-nume
 </main></body></html>""".encode()
 
 
-def make_status_handler(args: argparse.Namespace) -> type[BaseHTTPRequestHandler]:
+def make_status_handler(args: argparse.Namespace, cpu: CpuUsage | None = None) -> type[BaseHTTPRequestHandler]:
     diagnostic_lock = Lock()
 
     class StatusHandler(BaseHTTPRequestHandler):
@@ -718,9 +806,10 @@ def make_status_handler(args: argparse.Namespace) -> type[BaseHTTPRequestHandler
                 if self.path == "/diagnostics/download":
                     self.send_payload(DIAGNOSTIC_DATA, "application/octet-stream", "no-store")
                 else:
+                    interface = hotspot_interface()
                     payload = {
-                        "wifi": wifi_latency(args.device_ip),
-                        "traffic": wifi_traffic(args.device_ip),
+                        "wifi": wifi_latency(args.device_ip, interface),
+                        "traffic": wifi_traffic(args.device_ip, interface),
                         "relay_ms": relay_latency(),
                     }
                     self.send_payload(json.dumps(payload).encode(), "application/json", "no-store")
@@ -747,22 +836,29 @@ def make_status_handler(args: argparse.Namespace) -> type[BaseHTTPRequestHandler
                 self.send_error(404)
                 return
             stamp = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
+            interface = hotspot_interface()
             clients = wifi_clients(
-                command("/usr/sbin/iw", "dev", "wlan0", "station", "dump", require_success=True),
-                command("ip", "-j", "-4", "neigh", "show", "dev", "wlan0"),
+                command("/usr/sbin/iw", "dev", interface, "station", "dump", require_success=True),
+                command("ip", "-j", "-4", "neigh", "show", "dev", interface),
                 args.device_ip,
                 vendors=read_vendor_registry(),
                 labels=read_client_labels(),
                 web_relays=read_client_web_relays(),
             )
+            admin_url = (
+                f"https://{args.lan_ip}:8443/"
+                if Path("/etc/airbridge-update-admin-enabled").is_file() else None
+            )
             payload = render_page(
-                read_status(args.lan_ip, args.wifi_ip, args.device_ip), stamp, clients,
+                read_status(args.lan_ip, args.wifi_ip, args.device_ip, interface), stamp, clients,
                 cockpit_url=aircockpit_url(args.lan_ip),
                 updates=read_updates(),
                 lan_ip=args.lan_ip,
-                update_admin_url=(
-                    f"https://{args.lan_ip}:8443/"
-                    if Path("/etc/airbridge-update-admin-enabled").is_file() else None
+                usage=SystemUsage(cpu.percent if cpu is not None else None, memory_usage()),
+                update_admin_url=admin_url,
+                wifi_settings_url=(
+                    admin_url + "wifi"
+                    if admin_url and Path("/usr/local/lib/airbridge/hotspot_switch.py").is_file() else None
                 ),
             )
             self.send_payload(payload, "text/html; charset=utf-8", "no-store")
@@ -787,8 +883,16 @@ def main() -> None:
     parser.add_argument("--wifi-ip", required=True)
     parser.add_argument("--device-ip", required=True)
     args = parser.parse_args()
-    with ThreadingHTTPServer((args.lan_ip, 8080), make_status_handler(args)) as server:
-        server.serve_forever()
+    cpu = CpuUsage()
+    stop = Event()
+    with ThreadingHTTPServer((args.lan_ip, 8080), make_status_handler(args, cpu)) as server:
+        worker = Thread(target=cpu.run, args=(stop,), daemon=True)
+        worker.start()
+        try:
+            server.serve_forever()
+        finally:
+            stop.set()
+            worker.join()
 
 
 if __name__ == "__main__":

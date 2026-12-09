@@ -17,10 +17,16 @@ HOP_HEADERS = {"connection", "keep-alive", "proxy-connection", "te", "trailer", 
 BODY_LIMIT = 32 * 1024 * 1024
 
 
+if __package__:
+    from .wifi_config import hotspot_interface
+else:
+    from wifi_config import hotspot_interface
+
+
 def hotspot_mac(address: str) -> str | None:
     try:
         result = subprocess.run(
-            ["/usr/sbin/ip", "-j", "-4", "neigh", "show", "to", address, "dev", "wlan0"],
+            ["/usr/sbin/ip", "-j", "-4", "neigh", "show", "to", address, "dev", hotspot_interface()],
             capture_output=True, timeout=2, check=True,
         )
         return next((

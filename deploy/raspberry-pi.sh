@@ -10,6 +10,11 @@ fi
 export LC_ALL=C
 asiair_mac=$1
 hotspot_profile=airbridge-hotspot
+wifi_interface=wlan0
+if [[ -f /etc/airbridge/wifi-interface ]]; then
+    read -r wifi_interface < /etc/airbridge/wifi-interface
+fi
+[[ $wifi_interface =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ ]]
 ports=(4400 4700 4800 4801 4900)
 home_address=$(ip -o -4 address show dev eth0 scope global | awk 'NR == 1 { print $4 }')
 home_ip=${home_address%/*}
@@ -18,11 +23,11 @@ if [[ -z $home_ip ]]; then
     printf 'eth0 deve avere un indirizzo IPv4 prima del provisioning.\n' >&2
     exit 1
 fi
-if [[ $(nmcli -g WIFI-PROPERTIES.AP device show wlan0) != yes ]]; then
-    printf 'wlan0 non indica supporto per la modalità AP.\n' >&2
+if [[ $(nmcli -g WIFI-PROPERTIES.AP device show "$wifi_interface") != yes ]]; then
+    printf '%s non indica supporto per la modalità AP.\n' "$wifi_interface" >&2
     exit 1
 fi
-if [[ -n $(ip -4 route show match 192.168.77.0/24 | grep -vE '^(default |192\.168\.77\.0/24 dev wlan0 )') ]]; then
+if [[ -n $(ip -4 route show match 192.168.77.0/24 | grep -vF "192.168.77.0/24 dev $wifi_interface " | grep -v '^default ') ]]; then
     printf 'La sottorete 192.168.77.0/24 è già raggiungibile.\n' >&2
     exit 1
 fi
@@ -41,7 +46,7 @@ if ! nmcli -g connection.uuid connection show "$hotspot_profile" >/dev/null 2>&1
     profile_file=$(mktemp /etc/NetworkManager/system-connections/.airbridge.XXXXXXXX)
     trap 'rm -f -- "$profile_file"' EXIT
     printf '%s\n' \
-        '[connection]' 'id=airbridge-hotspot' 'type=wifi' 'interface-name=wlan0' \
+        '[connection]' 'id=airbridge-hotspot' 'type=wifi' "interface-name=$wifi_interface" \
         "uuid=$(cat /proc/sys/kernel/random/uuid)" 'autoconnect-priority=100' \
         '[wifi]' 'ssid=AIRbridge' 'mode=ap' 'band=bg' 'channel=6' \
         '[wifi-security]' 'key-mgmt=wpa-psk' 'proto=rsn;' "psk=$wifi_psk" \
@@ -53,15 +58,15 @@ if ! nmcli -g connection.uuid connection show "$hotspot_profile" >/dev/null 2>&1
     nmcli connection load /etc/NetworkManager/system-connections/airbridge-hotspot.nmconnection
 fi
 
-if [[ $(nmcli -g GENERAL.CONNECTION device show wlan0) != "$hotspot_profile" ]]; then
-    nmcli connection up "$hotspot_profile" ifname wlan0
+if [[ $(nmcli -g GENERAL.CONNECTION device show "$wifi_interface") != "$hotspot_profile" ]]; then
+    nmcli connection up "$hotspot_profile" ifname "$wifi_interface"
 fi
 for attempt in {1..10}; do
-    if ip -4 -brief address show dev wlan0 | grep -F '192.168.77.1/24'; then
+    if ip -4 -brief address show dev "$wifi_interface" | grep -F '192.168.77.1/24'; then
         break
     fi
     if [[ $attempt == 10 ]]; then
-        printf 'wlan0 non ha ricevuto l’indirizzo statico dell’hotspot.\n' >&2
+        printf '%s non ha ricevuto l’indirizzo statico dell’hotspot.\n' "$wifi_interface" >&2
         exit 1
     fi
     sleep 1
@@ -72,7 +77,7 @@ install -d -m 0755 /etc/airbridge/dhcp.d
 install -d -o nobody -g nogroup -m 0750 /var/lib/airbridge
 cat > /etc/airbridge/dnsmasq.conf <<EOF
 port=0
-interface=wlan0
+interface=$wifi_interface
 bind-dynamic
 user=nobody
 group=nogroup

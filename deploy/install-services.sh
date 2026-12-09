@@ -13,10 +13,16 @@ home_ip=${home_address%/*}
 home_network=$(python3 -c 'import ipaddress, sys; print(ipaddress.IPv4Interface(sys.argv[1]).network)' "$home_address")
 wifi_ip=192.168.77.1
 device_ip=192.168.77.10
+wifi_interface=wlan0
+if [[ -f /etc/airbridge/wifi-interface ]]; then
+    read -r wifi_interface < /etc/airbridge/wifi-interface
+fi
+[[ $wifi_interface =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ ]]
 
 systemctl is-active --quiet airbridge-dhcp.service
 install -d -m 0755 /usr/local/lib/airbridge
 install -m 0644 "$source_dir/airbridge/discovery.py" "$source_dir/airbridge/status_web.py" /usr/local/lib/airbridge/
+install -m 0644 "$source_dir/airbridge/wifi_config.py" /usr/local/lib/airbridge/
 install -m 0644 "$source_dir/airbridge/update_check.py" "$source_dir/airbridge/update_source.py" /usr/local/lib/airbridge/
 if git -C "$source_dir" diff --quiet HEAD -- && revision=$(git -C "$source_dir" rev-parse --verify HEAD 2>/dev/null); then
     printf '%s\n' "$revision" > /usr/local/lib/airbridge/revision
@@ -77,16 +83,16 @@ destroy table ip airbridge_internet
 table ip airbridge_internet {
     chain forward {
         type filter hook forward priority filter; policy accept;
-        iifname "wlan0" oifname "eth0" ip saddr $device_ip ip daddr $dns_server udp dport 53 counter accept
-        iifname "wlan0" oifname "eth0" ip saddr $device_ip ip daddr $dns_server tcp dport 53 counter accept
-        iifname "wlan0" oifname "eth0" ip saddr $device_ip ip daddr != { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } counter accept
-        iifname "wlan0" counter drop
-        iifname "eth0" oifname "wlan0" ip daddr $device_ip ct state established,related counter accept
-        oifname "wlan0" counter drop
+        iifname "$wifi_interface" oifname "eth0" ip saddr $device_ip ip daddr $dns_server udp dport 53 counter accept
+        iifname "$wifi_interface" oifname "eth0" ip saddr $device_ip ip daddr $dns_server tcp dport 53 counter accept
+        iifname "$wifi_interface" oifname "eth0" ip saddr $device_ip ip daddr != { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } counter accept
+        iifname "$wifi_interface" counter drop
+        iifname "eth0" oifname "$wifi_interface" ip daddr $device_ip ct state established,related counter accept
+        oifname "$wifi_interface" counter drop
     }
     chain postrouting {
         type nat hook postrouting priority srcnat; policy accept;
-        iifname "wlan0" oifname "eth0" ip saddr $device_ip counter masquerade
+        iifname "$wifi_interface" oifname "eth0" ip saddr $device_ip counter masquerade
     }
 }
 EOF

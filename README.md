@@ -57,7 +57,13 @@ To enable installation on demand, run `sudo bash deploy/enable-update-admin.sh` 
 
 The AIRbridge job replaces the gateway discovery program, status page, update checker and status assets from the public GitHub commit. Updating the privileged helper, installer, hotspot configuration or systemd units requires a separate installation. The system job runs a standard APT upgrade without removing packages or requesting a reboot. Both jobs run only after an administrator clicks the corresponding button.
 
+## Choosing the hotspot adapter
+
+Open **Impostazioni Wi-Fi** on the status page from the local network. This HTTPS page opens without a sign-in. Choose another adapter by its product name and apply the change. The hotspot keeps its SSID, passphrase and IP address. Clients will briefly disconnect during the change. On an existing gateway with HTTPS administration enabled, install this feature with `sudo bash deploy/enable-wifi-settings.sh`.
+
 ## Network diagnostics
+
+The **Rete e sistema** section of the status page shows Raspberry Pi CPU utilization averaged over the last 10 seconds, as well as current used and total RAM. Values refresh every 15 seconds.
 
 Open **Diagnostica di rete** on the status page and select **Avvia test**. The browser measures HTTP round-trip latency and transfers 4 MiB each way to measure download and upload between the browser and the Pi. The Pi pings ASIAIR over its hotspot interface and reports round-trip latency, packet loss and observed Wi-Fi traffic when available. With a repeater, the Wi-Fi traffic sample can include other clients. A separate local comparison estimates the round-trip overhead of the TCP relay on the Pi.
 

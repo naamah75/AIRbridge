@@ -13,7 +13,12 @@ lan_port=$3
 device_port=${4:-80}
 source_dir=$(cd -- "$(dirname -- "$0")/.." && pwd)
 lan_address=$(ip -o -4 addr show dev eth0 scope global | awk 'NR == 1 {print $4}')
-wifi_address=$(ip -o -4 addr show dev wlan0 scope global | awk 'NR == 1 {print $4}')
+wifi_interface=wlan0
+if [[ -f /etc/airbridge/wifi-interface ]]; then
+    read -r wifi_interface < /etc/airbridge/wifi-interface
+fi
+[[ $wifi_interface =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$ ]]
+wifi_address=$(ip -o -4 addr show dev "$wifi_interface" scope global | awk 'NR == 1 {print $4}')
 lan_ip=${lan_address%/*}
 wifi_ip=${wifi_address%/*}
 
@@ -81,6 +86,7 @@ RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
 EOF
 
 install -m 0644 "$source_dir/airbridge/client_relay.py" "$dest/"
+install -m 0644 "$source_dir/airbridge/wifi_config.py" "$dest/"
 systemd-analyze verify "$stage/$unit.socket" "$stage/$unit.service"
 install -m 0644 "$stage/$unit.socket" "$stage/$unit.service" /etc/systemd/system/
 systemctl daemon-reload

@@ -3,8 +3,8 @@ from io import BytesIO
 from unittest.mock import patch
 
 from airbridge.status_web import (
-    ClientWebRelay, WifiClient, aircockpit_url, configured_aircockpit_url, discover_aircockpit, read_client_web_relays,
-    render_page, vendor_for_mac, wifi_clients,
+    ClientWebRelay, CpuUsage, SystemUsage, WifiClient, aircockpit_url, configured_aircockpit_url,
+    discover_aircockpit, memory_usage, read_client_web_relays, render_page, vendor_for_mac, wifi_clients,
 )
 from airbridge.update_source import latest_revision
 from airbridge.update_admin import available_jobs
@@ -113,6 +113,12 @@ class StatusPageTests(unittest.TestCase):
         self.assertNotIn("<unknown>", page)
         self.assertIn('http-equiv="refresh" content="15"', page)
 
+    def test_wifi_link_requires_configured_settings_endpoint(self):
+        admin_url = "https://127.0.0.1:8443/"
+        self.assertNotIn("Impostazioni Wi-Fi", render_page([], "", update_admin_url=admin_url).decode())
+        page = render_page([], "", update_admin_url=admin_url, wifi_settings_url=admin_url + "wifi").decode()
+        self.assertIn('href="https://127.0.0.1:8443/wifi">Impostazioni Wi-Fi', page)
+
     def test_signal_bars_and_leds_keep_numeric_and_text_status(self):
         page = render_page(
             [("DHCP", "Attivo"), ("Stato di rete ASIAIR", "Non raggiunto via ARP")],
@@ -126,6 +132,31 @@ class StatusPageTests(unittest.TestCase):
         self.assertEqual(page.count('class="bar lit"'), 3)
         self.assertEqual(page.count('class="bars"'), 1)
         self.assertNotIn("Segnale non rilevato", page)
+
+    def test_system_usage_shows_measured_cpu_and_memory_independently(self):
+        memory = "MemTotal: 1048576 kB\nMemFree: 131072 kB\nMemAvailable: 786432 kB\n"
+        ticks = [(100 + 100 * i, 50 + 75 * i) for i in range(11)]
+        cpu = CpuUsage()
+        with patch("airbridge.status_web.cpu_ticks", side_effect=[*ticks, (1200, 800), None]):
+            for _ in range(10):
+                cpu.sample()
+            self.assertIsNone(cpu.percent)
+            cpu.sample()
+            self.assertEqual(cpu.percent, 25.0)
+            with patch("pathlib.Path.read_text", return_value=memory):
+                usage = SystemUsage(cpu.percent, memory_usage())
+            cpu.sample()
+            self.assertEqual(cpu.percent, 32.5)
+            cpu.sample()
+            self.assertIsNone(cpu.percent)
+
+        page = render_page([], "", usage=usage).decode()
+        self.assertIn('aria-label="CPU · media 10 s" max="100" value="25.0"', page)
+        self.assertIn('aria-label="Memoria RAM" max="100" value="25.0"', page)
+        self.assertIn("256 / 1024 MiB", page)
+        page = render_page([], "", usage=usage._replace(memory=None)).decode()
+        self.assertIn("<dt>Memoria RAM</dt><dd>Non disponibile</dd>", page)
+        self.assertIn('aria-label="CPU · media 10 s" max="100" value="25.0"', page)
 
     def test_driver_metrics_are_optional_and_keep_zero_traffic(self):
         stations = (

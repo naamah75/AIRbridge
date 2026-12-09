@@ -43,10 +43,12 @@ visudo -c -f "$tmp_dir/sudoers"
 install -m 0440 "$tmp_dir/sudoers" /etc/sudoers.d/airbridge-updates
 
 install -m 0644 "$source_dir/airbridge/update_admin.py" "$source_dir/airbridge/apply_update.py" "$source_dir/airbridge/update_source.py" /usr/local/lib/airbridge/
+install -m 0644 "$source_dir/airbridge/wifi_config.py" /usr/local/lib/airbridge/
 install -m 0644 "$source_dir/deploy/airbridge-update-admin.service" "$source_dir/deploy/airbridge-apply@.service" /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable airbridge-update-admin.service
 systemctl restart airbridge-update-admin.service
 systemctl is-active --quiet airbridge-update-admin.service
 install -m 0644 /dev/null /etc/airbridge-update-admin-enabled
+bash "$source_dir/deploy/enable-wifi-settings.sh"
 printf 'AIRbridge update administration enabled at https://%s:8443/\n' "$lan_ip"

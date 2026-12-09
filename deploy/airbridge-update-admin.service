@@ -8,6 +8,7 @@ User=airbridge-updater
 EnvironmentFile=/etc/airbridge-update-admin/lan
 ExecStart=/usr/bin/python3 /usr/local/lib/airbridge/update_admin.py ${AIRBRIDGE_LAN_IP}
 ProtectSystem=full
+ReadWritePaths=/etc/airbridge
 ProtectHome=yes
 PrivateTmp=yes
 Restart=on-failure
