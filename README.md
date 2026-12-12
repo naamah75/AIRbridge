@@ -119,6 +119,8 @@ The status page displays **Apri gestione** for the configured device while it is
 
 ## Linking to AIRcockpit
 
+See the [AIRcockpit installation guide](https://github.com/naamah75/AIRcockpit#readme) for the dashboard, Docker Compose setup and optional passive telemetry service.
+
 The status page shows an **Apri AIRcockpit** button when a dashboard is configured or discovered. To pin a dashboard, write its HTTP or HTTPS URL on a single line in `/etc/airbridge/aircockpit-url` on the Raspberry Pi. This takes precedence over discovery.
 
 For automatic discovery, advertise an `_aircockpit._tcp` service over mDNS from the dashboard's LAN host. The announcement must contain the port published by Docker on that host and point to its LAN address. On an Avahi host, this can be done without changing the container by installing an `aircockpit.service` file in `/etc/avahi/services/`. This example advertises a dashboard published on port 3002.
