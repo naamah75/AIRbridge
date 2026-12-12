@@ -135,6 +135,22 @@ For automatic discovery, advertise an `_aircockpit._tcp` service over mDNS from 
 </service-group>
 ~~~
 
+### When readings refresh in AIRcockpit
+
+With passive telemetry enabled, the Raspberry Pi can read selected measurements from ASIAIR replies passing through the gateway. The official app requests different measurements depending on the screen in use. The green connection indicator in AIRcockpit shows that the controller is responding. Check the age badge on each value to see when that measurement last arrived.
+
+We tested an ASIAIR Mini running firmware 3.1 (15.71) in Station Mode through AIRbridge with the ZWO app on an Android tablet.
+
+| Tablet screen | What AIRcockpit received |
+| --- | --- |
+| App in the background | No new voltage or current samples for two minutes. Two cooler power events still arrived. |
+| App back in the foreground on another screen | Camera, focuser, storage and dithering settings refreshed. Two electrical readings arrived, then stopped. |
+| Power panel showing volts and amps | The gateway observed 51 distinct electrical samples in 52 seconds. The focuser reading kept its earlier timestamp. |
+
+For continuous voltage and current readings on this setup, keep the Power panel visible. AIRcockpit polls the gateway every two seconds and estimates watts from voltage × current. The event log groups repeated values. Individual readings may refresh at different rates on other app versions and devices.
+
+This observation was read-only. The separate AIRcockpit connection still received an authentication challenge while the tablet was connected.
+
 ## Optional Internet access for Telescope Network
 
 Local mode is the default on a fresh install. You can opt in to Internet access during setup or enable it later on your dedicated Raspberry Pi.
