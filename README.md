@@ -69,6 +69,20 @@ sudo nmcli --show-secrets -g 802-11-wireless-security.psk connection show airbri
 
 The local bridge uses UDP 4720 for discovery and TCP 4400, 4700, 4800, 4801 and 4900 for the app.
 
+### Optional ASCOM Alpaca relay
+
+Some Air models expose an Alpaca server. With a compatible device, enable its LAN relay from the checkout:
+
+~~~sh
+sudo bash deploy/enable-alpaca-relay.sh
+~~~
+
+The service forwards IPv4 Alpaca discovery on UDP 32227 and exposes the TCP port advertised by the device. Run discovery before connecting to the advertised port. The relay has been tested on loopback.
+
+ZWO documents Alpaca on integrated Air cameras such as the ASI585MC Air and ASI2600 Air. A direct hotspot test with an ASIAIR Mini received no Alpaca discovery response and TCP ports 32323 and 11111 refused connections while the native TCP 4700 service remained reachable. Hardware validation with an Alpaca-compatible Air camera is still pending. The relay requires a native Alpaca server on the connected device. The service indicator shows relay activity.
+
+See the [technical research and hardware findings (Italian)](docs/ALPACA_PROTOCOL.md), [ASCOM API reference](https://ascom-standards.org/AlpacaDeveloper/ASCOMAlpacaAPIReference.html), and [Air-Control](https://github.com/cpius/air-control). The status-page logo comes from the [official ASCOMLibrary repository](https://github.com/ASCOMInitiative/ASCOMLibrary/blob/main/Alpaca.png).
+
 Interface detection was tested with simulated Debian-style names, and `--check` was run on Raspberry Pi OS with its existing adapters. A complete installation on a separate Debian machine is still pending.
 
 ## Updating an existing gateway
@@ -80,7 +94,7 @@ git pull --ff-only
 sudo apt install iw ieee-data avahi-utils
 sudo install -m 0644 airbridge/discovery.py airbridge/status_web.py airbridge/update_check.py airbridge/update_source.py airbridge/wifi_config.py airbridge/web_locale.py /usr/local/lib/airbridge/
 sudo install -d -m 0755 /usr/local/lib/airbridge/status_assets
-sudo install -m 0644 airbridge/status_assets/asiair-background.jpg airbridge/status_assets/asiair-favicon.png /usr/local/lib/airbridge/status_assets/
+sudo install -m 0644 airbridge/status_assets/asiair-background.jpg airbridge/status_assets/asiair-favicon.png airbridge/status_assets/alpaca-logo.png /usr/local/lib/airbridge/status_assets/
 git rev-parse HEAD | sudo tee /usr/local/lib/airbridge/revision >/dev/null
 sudo install -m 0644 deploy/airbridge-update-check.{service,timer} /etc/systemd/system/
 sudo systemctl daemon-reload

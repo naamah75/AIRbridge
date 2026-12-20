@@ -355,6 +355,7 @@ SERVICE_UNITS = {
     "DHCP": "airbridge-dhcp.service",
     "Relay TCP": "airbridge-tcp@4700.socket",
     "Discovery": "airbridge-discovery.service",
+    "Relay Alpaca": "airbridge-alpaca.service",
     "Accesso Internet ASIAIR": "airbridge-internet.service",
 }
 NETWORK_STATE = "Stato di rete ASIAIR"
@@ -363,6 +364,7 @@ AIRCOCKPIT_SERVICE = "_aircockpit._tcp"
 STATUS_ASSETS = {
     "/status-assets/asiair-background.jpg": "image/jpeg",
     "/status-assets/asiair-favicon.png": "image/png",
+    "/status-assets/alpaca-logo.png": "image/png",
 }
 STATUS_COLORS = {
     "Attivo": "green", "Raggiunto via ARP": "green",
@@ -760,6 +762,11 @@ def render_page(
         f'<a class="cockpit-link" href="{html.escape(cockpit_url, quote=True)}">{translate("Apri AIRcockpit", language)}</a>'
         if cockpit_url else ""
     )
+    alpaca_logo = (
+        '<a href="https://ascom-standards.org/" target="_blank" rel="noopener noreferrer">'
+        '<img src="/status-assets/alpaca-logo.png" alt="ASCOM Alpaca"></a>'
+        if Path(__file__).with_name("status_assets").joinpath("alpaca-logo.png").is_file() else ""
+    )
     return f"""<!doctype html>
 <html lang="{language}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -778,6 +785,9 @@ header p,.empty{{margin:0;color:var(--muted)}}header p{{font-size:.83rem}}
 .cockpit-link{{background:#0b141e;color:var(--accent);border:1px solid var(--line);border-radius:.5rem;padding:.38rem .65rem;font-size:.83rem;text-decoration:none}}
 .cockpit-link:hover,.cockpit-link:focus-visible{{border-color:var(--accent)}}
 section .cockpit-link{{display:inline-block;margin-top:.4rem}}
+.protocol-reference{{display:flex;align-items:center;gap:.65rem;margin-top:.7rem;color:var(--muted);font-size:.82rem}}
+.protocol-reference img{{display:block;width:4.5rem;height:auto}}
+.protocol-reference a{{color:var(--accent)}}
 .panels{{display:grid;grid-template-columns:1.25fr 1fr;gap:1rem;margin-bottom:1rem}}
 main > section + section{{margin-top:1rem}}
 section{{background:#111c27;border:1px solid var(--line);border-radius:1rem;padding:1.15rem 1.25rem;min-width:0}}
@@ -804,7 +814,9 @@ dt,.address{{color:var(--muted)}}dd{{margin:0;text-align:right;font-variant-nume
 <header><h1>AIRbridge</h1><p>{translate("Aggiornato alle", language)} {html.escape(observed_at)} UTC</p>
 <nav class="header-actions"><a class="cockpit-link" href="/settings">{translate("Impostazioni", language)}</a>{cockpit_link}</nav></header>
 <div class="panels">
-<section><h2>{translate("Stato dei servizi", language)}</h2><dl>{render_rows(services, indicators=True, language=language)}</dl></section>
+<section><h2>{translate("Stato dei servizi", language)}</h2><dl>{render_rows(services, indicators=True, language=language)}</dl>
+<div class="protocol-reference">{alpaca_logo}
+<a href="https://ascom-standards.org/AlpacaDeveloper/ASCOMAlpacaAPIReference.html" target="_blank" rel="noopener noreferrer">{translate("Specifiche ufficiali Alpaca", language)}</a></div></section>
 <section><h2>{translate("Rete e sistema", language)}</h2><dl>{render_rows(network, language=language)}{render_usage("CPU · media 10 s", usage.cpu_percent, language=language)}{memory_row}</dl></section>
 </div>
 <section><h2>{translate("Dispositivi connessi all’hotspot", language)}</h2>{station_list}</section>

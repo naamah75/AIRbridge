@@ -46,6 +46,8 @@ EN = {
     "Radio hotspot": "Hotspot adapter",
     "Hotspot AIRbridge": "AIRbridge hotspot",
     "Relay TCP": "TCP relay",
+    "Relay Alpaca": "Alpaca relay",
+    "Specifiche ufficiali Alpaca": "Official Alpaca specification",
     "Attivo": "Active",
     "Disattivato": "Inactive",
     "Errore": "Failed",

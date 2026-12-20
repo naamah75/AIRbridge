@@ -23,7 +23,7 @@ FILES = (
     "discovery.py", "status_web.py", "update_check.py",
     "status_assets/asiair-background.jpg", "status_assets/asiair-favicon.png",
 )
-OPTIONAL_FILES = ("web_locale.py",)
+OPTIONAL_FILES = ("web_locale.py", "status_assets/alpaca-logo.png")
 GATEWAY_UNITS = ("airbridge-status.service", "airbridge-discovery.service")
 ARCHIVE_LIMIT = 8 * 1024 * 1024
 

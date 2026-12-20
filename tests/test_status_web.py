@@ -113,6 +113,13 @@ class StatusPageTests(unittest.TestCase):
         self.assertNotIn("<unknown>", page)
         self.assertIn('http-equiv="refresh" content="15"', page)
 
+    def test_alpaca_service_and_official_reference(self):
+        page = render_page([("Relay Alpaca", "Attivo")], "", language="en").decode()
+        self.assertIn("Alpaca relay", page)
+        self.assertIn('class="led green" aria-hidden="true"></span>Active', page)
+        self.assertIn('src="/status-assets/alpaca-logo.png"', page)
+        self.assertIn("https://ascom-standards.org/AlpacaDeveloper/ASCOMAlpacaAPIReference.html", page)
+
     def test_wifi_link_requires_configured_settings_endpoint(self):
         admin_url = "https://127.0.0.1:8443/"
         self.assertNotIn("Impostazioni Wi-Fi", render_settings("", None, None, "it").decode())
